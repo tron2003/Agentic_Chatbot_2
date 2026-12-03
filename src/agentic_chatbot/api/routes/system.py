@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, Request
@@ -11,6 +12,8 @@ from agentic_chatbot.api.security import require_api_key
 from agentic_chatbot.components.embedding_runtime import status as embedding_status
 from agentic_chatbot.components.llm_loader import describe_llm
 from agentic_chatbot.components.reranker import describe as describe_reranker
+from agentic_chatbot.core.healthcheck import run_checks
+from agentic_chatbot.core.healthcheck import summary as health_summary
 from agentic_chatbot.core.settings import get_settings
 from agentic_chatbot.integrations.registry import describe as describe_integrations
 from agentic_chatbot.integrations.registry import probe_agents
@@ -53,6 +56,15 @@ async def ready(request: Request):
         "mcp": mcp_manager.status,
     }
     return JSONResponse(body, status_code=200 if all(checks.values()) else 503)
+
+
+@router.get("/api/health/services", dependencies=[Depends(require_api_key)])
+async def health_services(deep: bool = False):
+    """Every service the backend needs (the same checks as ``python run.py --check``).
+    ``?deep=true`` also calls each model once. 503 when a required service is down."""
+    results = await asyncio.to_thread(run_checks, deep, False)
+    body = health_summary(results)
+    return JSONResponse(body, status_code=503 if body["status"] == "fail" else 200)
 
 
 @router.get("/api/meta")

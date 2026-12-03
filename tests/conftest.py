@@ -24,7 +24,8 @@ os.environ.update(
         "TAVILY_API_KEY": "",
         "WEB_SEARCH_PROVIDER": "off",  # never reach the internet from tests
         "OLLAMA_AUTOSTART": "false",   # never start processes from tests
-        "RAG_RERANK": "false",         # never download reranker models from tests (tests switch it on with a fake)
+        "RAG_RERANK": "false",
+        "HEALTHCHECK_ON_START": "false",  # no health table printed by every test app         # never download reranker models from tests (tests switch it on with a fake)
         "API_KEYS": "",
         "RATE_LIMIT_PER_MINUTE": "1000",
         "DEMO_TOKEN_DELAY": "0",

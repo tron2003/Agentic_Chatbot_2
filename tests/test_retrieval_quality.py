@@ -140,8 +140,26 @@ def test_upload_job_errors_are_reported(client, monkeypatch):
     assert client.get("/api/documents").json() == []
 
 
+def test_ollama_embeddings_client_builds_with_keep_alive(monkeypatch):
+    """The real Ollama client (not the fake one the other tests use) accepts the configured settings."""
+    monkeypatch.setenv("EMBEDDING_PROVIDER", "ollama")
+    monkeypatch.setenv("OLLAMA_KEEP_ALIVE", "30m")
+    _reload_config()
+    from agentic_chatbot.components.embedding_loader import get_embeddings
+
+    get_embeddings.cache_clear()
+    try:
+        emb = get_embeddings()
+        assert emb.keep_alive == 1800 and emb.client_kwargs["timeout"] == 185.0
+    finally:
+        get_embeddings.cache_clear()
+
+
 def test_keep_alive_durations():
+    from agentic_chatbot.components.embedding_loader import keep_alive_seconds
     from agentic_chatbot.components.embedding_runtime import parse_duration
+
+    assert keep_alive_seconds("30m") == 1800 and keep_alive_seconds("-1") == -1 and keep_alive_seconds(None) == 300
 
     assert parse_duration("30m") == 1800
     assert parse_duration("1h30m") == 5400

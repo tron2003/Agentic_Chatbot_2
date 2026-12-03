@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import sys
 from contextlib import AsyncExitStack, asynccontextmanager
 from pathlib import Path
@@ -23,6 +24,8 @@ from agentic_chatbot.components.memory import MemoryLoader
 from agentic_chatbot.components.reranker import get_reranker, rerank_settings
 from agentic_chatbot.core.context import get_request_id
 from agentic_chatbot.core.db import check_postgres
+from agentic_chatbot.core.flags import as_flag
+from agentic_chatbot.core.healthcheck import render, run_checks
 from agentic_chatbot.core.logging import configure_logging
 from agentic_chatbot.core.settings import get_settings
 from agentic_chatbot.exception.exception import CustomException
@@ -82,12 +85,15 @@ async def lifespan(app: FastAPI):
             # Load the embedding model (and the reranker) in the background, so the first
             # upload or document question doesn't wait for them.
             app.state.model_warmup = asyncio.create_task(_warm_retrieval()) if warmup_enabled() else None
+            # Print which services work (Postgres, Docker, models, Ollama, reranker…) in the terminal.
+            app.state.health_report = asyncio.create_task(_print_health()) if _health_on_start() else None
             try:
                 yield
             finally:
                 probe.cancel()
-                if app.state.model_warmup is not None:
-                    app.state.model_warmup.cancel()
+                for task in (app.state.model_warmup, app.state.health_report):
+                    if task is not None:
+                        task.cancel()
                 await get_ingest_jobs().shutdown()
                 app.state.pipeline = None
                 await dispatcher.drain()
@@ -96,6 +102,19 @@ async def lifespan(app: FastAPI):
         await memory.close()
         await store.close()
         logger.info("Shut down cleanly")
+
+
+def _health_on_start() -> bool:
+    return as_flag(os.getenv("HEALTHCHECK_ON_START"), default=True)
+
+
+async def _print_health() -> None:
+    """The quick health check, printed to the server's terminal once it has started."""
+    try:
+        results = await asyncio.to_thread(run_checks, False, False)
+        print(render(results, f"{get_settings().app_name} services"), flush=True)
+    except Exception as exc:  # noqa: BLE001 - the report must never take the server down
+        logger.warning("Health check failed to run: %s", exc)
 
 
 async def _warm_retrieval() -> None:

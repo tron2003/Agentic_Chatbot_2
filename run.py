@@ -5,6 +5,8 @@ Start the API server.
     python run.py                         # uses ENVIRONMENT from .env (development by default)
     python run.py --env production --workers 2
     python run.py --port 9000
+    python run.py --check                 # check every service the backend needs, then exit
+    python run.py --check --deep          # ...and call the models (LLM, embeddings, reranker)
 
 Environment variables come from .env (see .env.example). In development the
 server reloads on code changes. With more than one worker, set DB_URI so all
@@ -32,7 +34,15 @@ def main() -> None:
     parser.add_argument("--host", default=os.getenv("SERVER_HOST", "0.0.0.0"))
     parser.add_argument("--port", type=int, default=int(os.getenv("PORT", os.getenv("SERVER_PORT", "8001"))))
     parser.add_argument("--workers", type=int, default=int(os.getenv("WEB_CONCURRENCY", "1")))
+    parser.add_argument("--check", action="store_true",
+                        help="Check Postgres, Docker, the models, Ollama, the reranker and the rest, then exit")
+    parser.add_argument("--deep", action="store_true", help="With --check: also call each model once")
     args = parser.parse_args()
+
+    if args.check:
+        from agentic_chatbot.core.healthcheck import print_report
+
+        sys.exit(print_report(deep=args.deep))
 
     os.environ["ENVIRONMENT"] = args.env
     from agentic_chatbot.core.settings import reset_caches

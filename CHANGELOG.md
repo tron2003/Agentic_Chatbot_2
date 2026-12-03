@@ -26,8 +26,17 @@
 - Sample dataset: 22 questions over two made-up service handbooks (follow-ups, distractors, a cross-document question, unanswerable questions).
 - New endpoints used by the harness: `POST /api/documents/search` (the document-Q&A retrieval, with `rewrite`/`rerank` switches) and `GET /api/documents/{doc_id}/passages/{chunk}`. Document sources now carry `doc_id` and `chunk`.
 
+### Added: health check in the terminal
+- `python run.py --check` checks every service the backend needs and prints a table with a fix for each problem: Docker and the Postgres container, Postgres (version, pgvector, chat count), the answer and routing models (key, server, installed model), Ollama and the embedding model (installed, loaded), the reranker (installed, model downloaded), web search, the workspace folder, MCP servers, external agents and the API server. Each check has its own time limit; the exit code is 1 when a required service is down.
+- `--deep` also calls each model once (one-word LLM reply, one embedding, one rerank) and reports the time.
+- The server prints the quick check in its terminal shortly after starting (`HEALTHCHECK_ON_START=false` turns it off). `GET /api/health/services` (`?deep=true`) returns it as JSON, with 503 when a required service is down.
+- Plain-ASCII marks in consoles that can't print ✓/✗, no colours when output isn't a terminal or `NO_COLOR` is set.
+
+### Fixed
+- `embeddings.ollama.keep_alive: 30m` made the Ollama embedding client fail to build (it takes whole seconds); the value is now converted ("30m" → 1800, "-1" → keep loaded). Found by `run.py --check --deep`.
+
 ### Tests
-- `tests/test_retrieval_quality.py` (15) and `tests/test_evals.py` (11); frontend `uploads.test.ts` (5). pytest 160 passed, vitest 49, tsc, ruff and the build clean.
+- `tests/test_healthcheck.py` (7), `tests/test_retrieval_quality.py` (16) and `tests/test_evals.py` (11); frontend `uploads.test.ts` (5). pytest 168 passed, vitest 49, tsc, ruff and the build clean.
 
 ## 2.6.0 (branch feature/connector-hub, 2026-11-27)
 

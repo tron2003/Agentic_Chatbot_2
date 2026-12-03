@@ -114,6 +114,15 @@ docker compose up -d db           # just the database, from docker-compose.yml
 
 For the document library you need an embedding model: `ollama pull qwen3-embedding:0.6b` (default), or set `EMBEDDING_PROVIDER=openai`. Changing the embedding model later means re-adding your documents.
 
+### Check that everything works
+
+```bash
+python run.py --check          # Docker, Postgres, models, Ollama, reranker, web search… with a fix for each problem
+python run.py --check --deep   # also calls each model once
+```
+
+The server prints the same table in its terminal a few seconds after it starts.
+
 ## Run everything in Docker
 
 ```bash
@@ -215,7 +224,7 @@ tests/                         pytest suite (runs on the demo model, no keys, no
 
 ```bash
 pip install -r requirements-dev.txt
-pytest                         # 160 tests: SSE protocol, routes, routing, regenerate, RAG, memory, Deep research,
+pytest                         # 168 tests: SSE protocol, routes, routing, regenerate, RAG, memory, Deep research,
                                # spreadsheets and SQL safety, PDF export, model picker, web search, config reload,
                                # database fallback, auth, limits, integrations (incl. a live MCP client),
                                # approvals (pause, approve, decline, drop, always allow), the connections API,

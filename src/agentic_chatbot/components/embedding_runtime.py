@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import re
 import time
 from collections.abc import Callable
 from typing import Any, TypeVar
@@ -27,6 +26,7 @@ from agentic_chatbot.components.embedding_loader import (
     embedding_provider,
     get_embeddings,
     load_timeout,
+    parse_duration,
 )
 from agentic_chatbot.core.flags import as_flag
 from agentic_chatbot.core.settings import config_section
@@ -38,7 +38,6 @@ T = TypeVar("T")
 
 _warm_until = 0.0          # monotonic time until which the model is assumed to be loaded
 _last_load_seconds: float | None = None
-_UNITS = {"ms": 0.001, "s": 1, "m": 60, "h": 3600}
 
 
 class EmbeddingTimeout(VectorStoreException):
@@ -46,23 +45,6 @@ class EmbeddingTimeout(VectorStoreException):
 
     error_code = "EMBEDDING_TIMEOUT"
     status_code = 504
-
-
-def parse_duration(value: Any) -> float | None:
-    """Ollama-style keep_alive ("30m", "1h", "90s", "300", "-1") in seconds. None = forever, 0 = unload at once."""
-    if value is None or str(value).strip() == "":
-        return 300.0  # Ollama's default
-    text = str(value).strip().lower()
-    if text.lstrip("-").isdigit():
-        n = int(text)
-        return None if n < 0 else float(n)
-    total, found = 0.0, False
-    for amount, unit in re.findall(r"(-?\d+(?:\.\d+)?)\s*(ms|s|m|h)", text):
-        found = True
-        if float(amount) < 0:
-            return None
-        total += float(amount) * _UNITS[unit]
-    return total if found else 300.0
 
 
 def _keep_alive_seconds() -> float | None:

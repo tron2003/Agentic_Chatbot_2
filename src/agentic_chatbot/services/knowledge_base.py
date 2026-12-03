@@ -34,6 +34,7 @@ from agentic_chatbot.core.scope import current_scope
 from agentic_chatbot.core.settings import config_section
 from agentic_chatbot.exception.exception import FileProcessingException, VectorStoreException
 from agentic_chatbot.integrations.webhooks import emit_event
+from agentic_chatbot.services.doc_keywords import KEYWORDS_VERSION, extract_keywords
 from agentic_chatbot.services.spreadsheets import is_spreadsheet, remove_copies, save_copy, warm_cache
 from agentic_chatbot.services.store import get_store
 from agentic_chatbot.utils.document_loader import DocumentLoader
@@ -137,6 +138,9 @@ class KnowledgeBase:
             "chunks": len(chunks),
             "chunk_ids": ids,
             "project_id": project_id,
+            # Names and codes from the file, so the router sends questions about them to document search.
+            "keywords": extract_keywords((c.page_content for c in chunks), display_name),
+            "keywords_version": KEYWORDS_VERSION,
         }
         await get_store().add_document(record)
         if is_spreadsheet(display_name):
@@ -189,6 +193,29 @@ class KnowledgeBase:
             await asyncio.to_thread(store.delete, ids)
         except Exception as exc:  # noqa: BLE001
             logger.warning("Couldn't remove %d half-indexed passages: %s", len(ids), exc)
+
+    async def backfill_keywords(self) -> int:
+        """(Re)compute keywords for documents indexed before keywords existed, or under older rules
+        (``keywords_version``), from their stored passages. Returns how many were updated."""
+        docs = [d for d in await get_store().list_documents()
+                if int(d.get("keywords_version") or 0) < KEYWORDS_VERSION and d.get("chunk_ids")]
+        if not docs:
+            return 0
+        store = await asyncio.to_thread(get_vector_store)
+        done = 0
+        for doc in docs:
+            try:
+                passages = await asyncio.to_thread(store.get_by_ids, list(doc["chunk_ids"]))
+            except Exception as exc:  # noqa: BLE001 - best effort; routing still works without keywords
+                logger.warning("Couldn't read passages of %s for keywords: %s", doc["name"], exc)
+                continue
+            keywords = extract_keywords((p.page_content for p in passages), doc["name"])
+            await get_store().set_document_keywords(doc["id"], keywords, KEYWORDS_VERSION)
+            done += 1
+        self._invalidate()
+        if done:
+            logger.info("Updated routing keywords of %d document(s)", done)
+        return done
 
     async def delete_document(self, doc_id: str) -> bool:
         record = await get_store().get_document(doc_id)

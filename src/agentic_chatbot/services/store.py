@@ -81,6 +81,8 @@ class ChatStore(ABC):
     async def delete_document(self, doc_id: str) -> bool: ...
     @abstractmethod
     async def delete_all_documents(self) -> int: ...
+    @abstractmethod
+    async def set_document_keywords(self, doc_id: str, keywords: list[str], version: int = 0) -> None: ...
 
     # projects
     @abstractmethod
@@ -202,7 +204,13 @@ class MemoryStore(ChatStore):
         return {"conversations": len(self._convs), "messages": total, "documents": len(self._docs)}
 
     async def add_document(self, doc: dict) -> None:
-        self._docs[doc["id"]] = {"project_id": None, **doc, "created_at": _iso(doc.get("created_at") or utcnow())}
+        self._docs[doc["id"]] = {"project_id": None, "keywords": [], "keywords_version": 0, **doc,
+                                 "created_at": _iso(doc.get("created_at") or utcnow())}
+
+    async def set_document_keywords(self, doc_id: str, keywords: list[str], version: int = 0) -> None:
+        if doc_id in self._docs:
+            self._docs[doc_id]["keywords"] = list(keywords)
+            self._docs[doc_id]["keywords_version"] = version
 
     async def list_documents(self) -> list[dict]:
         return sorted(deepcopy(list(self._docs.values())), key=lambda d: d["created_at"], reverse=True)
@@ -299,6 +307,9 @@ _SCHEMA = [
     "ALTER TABLE chatbot_conversations ADD COLUMN IF NOT EXISTS project_id TEXT",
     "ALTER TABLE chatbot_documents ADD COLUMN IF NOT EXISTS project_id TEXT",
     "CREATE INDEX IF NOT EXISTS idx_chatbot_conversations_project ON chatbot_conversations (project_id)",
+    # Added after 2.6: distinctive terms per document, for routing (services/doc_keywords.py).
+    "ALTER TABLE chatbot_documents ADD COLUMN IF NOT EXISTS keywords JSONB NOT NULL DEFAULT '[]'::jsonb",
+    "ALTER TABLE chatbot_documents ADD COLUMN IF NOT EXISTS keywords_version INTEGER NOT NULL DEFAULT 0",
 ]
 
 
@@ -459,11 +470,16 @@ class PostgresStore(ChatStore):
 
     async def add_document(self, doc: dict) -> None:
         await self._fetch(
-            """INSERT INTO chatbot_documents (id, name, file_type, size_bytes, chunks, chunk_ids, project_id)
-               VALUES (%s, %s, %s, %s, %s, %s::jsonb, %s)""",
+            """INSERT INTO chatbot_documents (id, name, file_type, size_bytes, chunks, chunk_ids, project_id, keywords,
+                                              keywords_version)
+               VALUES (%s, %s, %s, %s, %s, %s::jsonb, %s, %s::jsonb, %s)""",
             (doc["id"], doc["name"], doc["file_type"], doc["size_bytes"], doc["chunks"], json.dumps(doc["chunk_ids"]),
-             doc.get("project_id")),
+             doc.get("project_id"), json.dumps(doc.get("keywords") or []), int(doc.get("keywords_version") or 0)),
         )
+
+    async def set_document_keywords(self, doc_id: str, keywords: list[str], version: int = 0) -> None:
+        await self._fetch("UPDATE chatbot_documents SET keywords = %s::jsonb, keywords_version = %s WHERE id = %s RETURNING id",
+                          (json.dumps(list(keywords)), version, doc_id))
 
     async def list_documents(self) -> list[dict]:
         rows = await self._fetch("SELECT * FROM chatbot_documents ORDER BY created_at DESC")

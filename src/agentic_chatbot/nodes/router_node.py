@@ -17,6 +17,7 @@ from agentic_chatbot.integrations.registry import agent_capabilities
 from agentic_chatbot.logging.logging_utils import ExecutionTimer
 from agentic_chatbot.nodes.events import emit, step
 from agentic_chatbot.prompts.router_prompt import build_router_prompt
+from agentic_chatbot.services.doc_keywords import mentioned_keywords
 from agentic_chatbot.services.knowledge_base import get_knowledge_base
 from agentic_chatbot.services.spreadsheets import CALC_INTENT, mentions_sheets, sheets_available
 from agentic_chatbot.tools.mcp_tools import get_agent_tools
@@ -45,13 +46,27 @@ ROUTE_LABELS = {"chat": "Chat", "rag": "Documents", "agent": "Deep research"}
 _ROUTE_WORD = re.compile(r"\b(chat|rag|agent)\b", re.I)
 
 
-def heuristic_route(text: str, kb_available: bool) -> Router:
+def heuristic_route(text: str, kb_available: bool, documents: list[dict] | None = None) -> Router:
     """Used when the model can't produce a routing decision at all."""
     if kb_available and _DOC_HINT.search(text):
         return Router(route="rag", reason="Mentions the user's documents.")
+    if kb_available and (found := mentioned_keywords(text, documents or [])):
+        return Router(route="rag", reason=f"Mentions {found[0][0]}, which is in {found[0][1]}.")
     if _AGENT_HINT.search(text):
         return Router(route="agent", reason="Looks time-sensitive, asks for research, or needs a tool.")
     return Router(route="chat", reason="General conversation.")
+
+
+def apply_document_intent(decision: Router, text: str, documents: list[dict]) -> Router:
+    """A question that names something from the user's documents (Kestrel, KQ-429) searches them,
+    even when it sounds like general knowledge: otherwise the model answers about a different "Kestrel"."""
+    if decision.route != "chat":
+        return decision
+    found = mentioned_keywords(text, documents)
+    if not found:
+        return decision
+    term, name = found[0]
+    return Router(route="rag", reason=f"Mentions {term}, which appears in your document {name}.")
 
 
 def apply_research_intent(decision: Router, text: str) -> Router:
@@ -102,7 +117,8 @@ async def router_node(state: Chatbot, config: RunnableConfig) -> dict:
     with ExecutionTimer("router_node", logger_instance=logger):
         question = latest_user_text(state.messages)
         kb = get_knowledge_base()
-        documents = await kb.document_names()
+        records = await kb.documents()
+        documents = [d["name"] for d in records]
         kb_available = bool(documents)
         tool_names = [t.name for t in get_agent_tools(include_kb=kb_available)]
 
@@ -113,7 +129,8 @@ async def router_node(state: Chatbot, config: RunnableConfig) -> dict:
             + f"Latest user message:\n{question}"
         )
 
-        system = build_router_prompt(documents, tool_names, agent_capabilities())
+        topics = {d["name"]: list(d.get("keywords") or []) for d in records}
+        system = build_router_prompt(documents, tool_names, agent_capabilities(), topics)
         quiet = {**config, "tags": [*config.get("tags", []), "nostream"]}
         try:
             structured = get_llm("router").with_structured_output(Router)
@@ -132,9 +149,10 @@ async def router_node(state: Chatbot, config: RunnableConfig) -> dict:
                 raise
             except Exception as exc2:
                 logger.warning("Router model failed again (%s: %s); using keyword routing", type(exc2).__name__, exc2)
-                fallback = heuristic_route(question, kb_available)
+                fallback = heuristic_route(question, kb_available, records)
                 decision = Router(route=fallback.route, reason=f"Router model unavailable; keyword match: {fallback.reason}")
 
+        decision = apply_document_intent(decision, question, records)
         decision = apply_research_intent(decision, question)
         decision = apply_sheet_intent(decision, question, sheets_available())
         decision = apply_tool_intent(decision, question, tool_names)

@@ -37,6 +37,7 @@ from agentic_chatbot.integrations.webhooks import dispatcher
 from agentic_chatbot.mcp.mcp_manager import mcp_manager
 from agentic_chatbot.pipelines.chatbot_pipeline import ChatbotPipeline
 from agentic_chatbot.services.ingest_jobs import get_ingest_jobs
+from agentic_chatbot.services.knowledge_base import get_knowledge_base
 from agentic_chatbot.services.long_term_memory import set_memory_store
 from agentic_chatbot.services.spreadsheets import warm_cache
 from agentic_chatbot.services.store import init_store
@@ -85,13 +86,15 @@ async def lifespan(app: FastAPI):
             # Load the embedding model (and the reranker) in the background, so the first
             # upload or document question doesn't wait for them.
             app.state.model_warmup = asyncio.create_task(_warm_retrieval()) if warmup_enabled() else None
+            # Documents indexed before routing keywords existed get them once, from their passages.
+            app.state.keyword_backfill = asyncio.create_task(_backfill_keywords())
             # Print which services work (Postgres, Docker, models, Ollama, reranker…) in the terminal.
             app.state.health_report = asyncio.create_task(_print_health()) if _health_on_start() else None
             try:
                 yield
             finally:
                 probe.cancel()
-                for task in (app.state.model_warmup, app.state.health_report):
+                for task in (app.state.model_warmup, app.state.health_report, app.state.keyword_backfill):
                     if task is not None:
                         task.cancel()
                 await get_ingest_jobs().shutdown()
@@ -102,6 +105,13 @@ async def lifespan(app: FastAPI):
         await memory.close()
         await store.close()
         logger.info("Shut down cleanly")
+
+
+async def _backfill_keywords() -> None:
+    try:
+        await get_knowledge_base().backfill_keywords()
+    except Exception as exc:  # noqa: BLE001 - never stop the server over this
+        logger.warning("Keyword backfill skipped: %s", exc)
 
 
 def _health_on_start() -> bool:

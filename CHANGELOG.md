@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased: Phase 0 (2026-12-03)
+
+### Fixed: questions about names in your documents went to chat
+- The baseline eval found it: "What is the maximum Kestrel message size?" was routed to Chat and answered about ASP.NET's Kestrel web server, although `kestrel-handbook.md` was in the library. The router only saw file names.
+- `services/doc_keywords.py`: when a file is indexed, up to 20 distinctive terms are kept with it: names capitalised in the middle of sentences more often than written in lowercase and not common English words (Kestrel, Ledgerline, Bayes, Redis; words with inner capitals like MuRAG and NoSQL always count), acronyms that aren't generic or common words in capitals (GATE, REALM; not PDF, API, GET, POST, PRIVATE), codes (KQ-429), and file-name words that appear as names in the text. "Common" comes from `data/common_words_en.txt`: 14,823 English words with a Zipf frequency of 3.5 or more, generated once from wordfreq (`scripts/build_common_words.py`; no new runtime dependency). Tried on your real library: the application form no longer gets "City, Name, Year, Form…", the system-design primer no longer gets "Learn, Fix, Review, GET, POST".
+- The router prompt lists them next to each file ("kestrel-handbook.md (mentions Kestrel, KQ-413…)") with a rule and an example. After the model decides, `apply_document_intent` moves a *chat* decision to *documents* when the question names one of the terms (never overrides *agent*). The keyword fallback used when the router model is unavailable checks them too.
+- New columns `chatbot_documents.keywords` and `keywords_version` (added on startup). Documents indexed earlier, or under older rules, get their keywords again in the background at startup, from their stored passages (`KnowledgeBase.backfill_keywords`). `GET /api/documents` returns them.
+- Eval dataset: two routing cases, "What is Ledgerline?" (documents) and "What is the capital of France?" (chat).
+
+### Fixed: chat history silently in memory when not using --reload on Windows
+- Found during the live check: `python run.py --env staging` (or `production`) on Windows logged "Psycopg cannot use the 'ProactorEventLoop'", and the chat store, conversation memory and long-term memory fell back to in-memory storage. uvicorn only picks the selector event loop when it runs a reload subprocess; `run.py` now asks for `asyncio:SelectorEventLoop` on Windows. Linux (Docker, Kubernetes) was never affected.
+- The health check's API-server line now fails when `DB_URI` is set but the running server reports chats in memory.
+
+### Tests
+- `tests/test_doc_routing.py` (6), one more health-check test. pytest 175 passed.
+
 ## Unreleased (2026-12-03)
 
 ### Fixed: uploads stuck on "uploading"

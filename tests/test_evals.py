@@ -217,3 +217,12 @@ def test_full_eval_run_against_the_app(client, tmp_path, monkeypatch):
     assert result["faithfulness"]["agreement"] == 1.0
     assert result["correctness"]["n"] >= 1
     assert "Cohen's kappa" in agreement.render(result)
+
+
+def test_route_counts_even_when_the_answer_failed():
+    from agentic_chatbot.evals.runner import EvalRunner
+
+    rows = [{"id": "a", "error": "rate limited", "route": "rag", "elapsed_ms": 10, "checks": {"route_ok": 1.0, "must_include": 0.0}},
+            {"id": "b", "error": None, "route": "chat", "elapsed_ms": 20, "checks": {"route_ok": 0.0, "must_include": 1.0}}]
+    s = EvalRunner._answer_summary(rows)
+    assert s["route_ok"] == 0.5 and s["must_include"] == 1.0 and s["errors"] == 1

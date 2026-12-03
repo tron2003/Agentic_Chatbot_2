@@ -224,7 +224,7 @@ tests/                         pytest suite (runs on the demo model, no keys, no
 
 ```bash
 pip install -r requirements-dev.txt
-pytest                         # 168 tests: SSE protocol, routes, routing, regenerate, RAG, memory, Deep research,
+pytest                         # 175 tests: SSE protocol, routes, routing, regenerate, RAG, memory, Deep research,
                                # spreadsheets and SQL safety, PDF export, model picker, web search, config reload,
                                # database fallback, auth, limits, integrations (incl. a live MCP client),
                                # approvals (pause, approve, decline, drop, always allow), the connections API,

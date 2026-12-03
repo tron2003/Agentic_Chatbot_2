@@ -94,3 +94,16 @@ def test_services_endpoint(client):
     assert res.status_code == 200
     body = res.json()
     assert body["status"] in ("ok", "degraded") and any(c["name"] == "Postgres" for c in body["checks"])
+
+
+def test_api_server_running_in_memory_with_db_uri_is_flagged(monkeypatch):
+    monkeypatch.setenv("DB_URI", "postgresql://u:p@127.0.0.1:5432/chatbot")
+    from agentic_chatbot.core.settings import reset_caches
+
+    reset_caches()
+    answers = {"/health": {"status": "ok"}, "/api/meta": {"persistence": "memory"}}
+    monkeypatch.setattr(healthcheck, "_http_json", lambda url, timeout=3.0, data=None: answers[url.split(":8001")[-1]])
+    check = healthcheck.check_api_server(False)
+    assert check.status == FAIL and "in memory" in check.detail
+    answers["/api/meta"] = {"persistence": "postgres"}
+    assert healthcheck.check_api_server(False).status == OK

@@ -130,6 +130,7 @@ class DocumentOut(BaseModel):
     chunks: int
     created_at: str
     project_id: str | None = None
+    keywords: list[str] = Field(default_factory=list, description="Distinctive terms used to route questions to this file")
 
 
 class ProjectIn(BaseModel):

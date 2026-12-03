@@ -66,6 +66,9 @@ def main() -> None:
         proxy_headers=True,
         forwarded_allow_ips=os.getenv("FORWARDED_ALLOW_IPS", "127.0.0.1"),
         timeout_graceful_shutdown=20,
+        # Without --reload, uvicorn uses the Proactor event loop on Windows, which async psycopg can't
+        # use: chat history and memory then fell back to in-memory storage. The selector loop works.
+        loop="asyncio:SelectorEventLoop" if sys.platform == "win32" else "auto",
         log_level=settings.log_level.lower(),
     )
 

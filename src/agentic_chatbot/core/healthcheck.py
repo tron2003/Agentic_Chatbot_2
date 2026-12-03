@@ -413,7 +413,16 @@ def check_api_server(deep: bool) -> Check:
         _http_json(f"http://127.0.0.1:{port}/health", timeout=2)
     except Exception:  # noqa: BLE001
         return Check("API server", OFF, f"not running on port {port}", fix="python run.py")
-    return Check("API server", OK, f"running at http://127.0.0.1:{port}")
+    try:
+        meta = _http_json(f"http://127.0.0.1:{port}/api/meta", timeout=3)
+    except Exception:  # noqa: BLE001 - e.g. API_KEYS set; the server is up, that's what this check is for
+        return Check("API server", OK, f"running at http://127.0.0.1:{port}")
+    # Postgres can be reachable while the running server still fell back to memory (pool or event-loop
+    # problems at startup): chats are then lost on restart, so say so.
+    if get_settings().db_uri and meta.get("persistence") != "postgres":
+        return Check("API server", FAIL, f"running at http://127.0.0.1:{port}, but keeping chats in memory, not Postgres",
+                     fix="restart it; if it persists, look for 'Postgres' errors at the top of its log", required=True)
+    return Check("API server", OK, f"running at http://127.0.0.1:{port} · chats in {meta.get('persistence')}")
 
 
 QUICK: list[Callable[[bool], Check]] = [

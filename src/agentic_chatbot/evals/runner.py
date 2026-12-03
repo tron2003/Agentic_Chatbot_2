@@ -219,6 +219,9 @@ class EvalRunner:
     def _answer_summary(rows: list[dict[str, Any]]) -> dict[str, Any]:
         ok = [r for r in rows if not r.get("error")]
         checks = [r.get("checks", {}) for r in ok]
+        # The route is known even when the answer itself failed (a rate-limited model), so it still counts.
+        checks += [{"route_ok": r["checks"]["route_ok"]} for r in rows
+                   if r.get("error") and "route_ok" in (r.get("checks") or {})]
         judge_rows = [r.get("judge", {}) for r in ok]
         summary: dict[str, Any] = {
             "cases": len(rows),

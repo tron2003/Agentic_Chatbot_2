@@ -99,7 +99,10 @@ def render(report: dict[str, Any]) -> str:
         lines += ["### Per question", "", "| Case | Route | Facts | Faithful | Correct | Answer |", "|---|---|---|---|---|---|"]
         for c in answers["cases"]:
             if c.get("error"):
-                lines.append(f"| {c['id']} | error | | | | {_cell(c['error'])} |")
+                route = c.get("route") or "–"
+                if c.get("route") and c.get("expected_route") and c["route"] != c["expected_route"]:
+                    route += f" (expected {c['expected_route']})"
+                lines.append(f"| {c['id']} | {route} | | | | error: {_cell(c['error'])} |")
                 continue
             ch, j = c.get("checks", {}), c.get("judge", {})
             route = c.get("route") or "–"

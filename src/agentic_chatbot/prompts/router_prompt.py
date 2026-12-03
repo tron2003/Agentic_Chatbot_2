@@ -16,6 +16,8 @@ chat
 
 rag
 - Questions about the user's own uploaded documents.{kb_line}
+- Questions that mention a name, product, project or code from those documents, even when they sound like general
+  knowledge: the documents may define the term differently from what you know.
 
 agent
 - Anything that depends on current or changing information: news, prices, releases, sports, weather, "latest", "today", "this week".
@@ -28,7 +30,8 @@ Rules
 -----
 1. The user says "research", "look up", "search", "find out" or "investigate" -> agent. Always.
 2. Current events, sports, prices, company holdings or anything time-sensitive -> agent.
-3. Questions that reference "my document", "the paper", "the PDF", "the file I uploaded" or that match the documents listed above -> rag.
+3. Questions that reference "my document", "the paper", "the PDF", "the file I uploaded", or that mention a term listed
+   for a document above -> rag.
 4. If the knowledge base is empty, never choose rag.
 5. When unsure between chat and agent, choose agent.
 6. Otherwise -> chat.
@@ -40,14 +43,22 @@ Examples
 "research Vanguard and which companies it invests in" -> agent
 "who is the CEO of Vanguard?" -> agent
 "how are microplastics harmful? research it" -> agent
+"what is the maximum Acme message size?" (a document above mentions Acme) -> rag
 
 Return the route and a one-sentence reason."""
 
 
-def build_router_prompt(documents: list[str], tools: list[str], agents: list[tuple[str, str]] | None = None) -> str:
+def build_router_prompt(documents: list[str], tools: list[str], agents: list[tuple[str, str]] | None = None,
+                        topics: dict[str, list[str]] | None = None) -> str:
     today = datetime.now().strftime("%A, %d %B %Y")
     if documents:
-        listed = ", ".join(documents[:25])
+        topics = topics or {}
+
+        def label(name: str) -> str:
+            terms = topics.get(name) or []
+            return f"{name} (mentions {', '.join(terms[:8])})" if terms else name
+
+        listed = ", ".join(label(n) for n in documents[:25])
         more = f" (and {len(documents) - 25} more)" if len(documents) > 25 else ""
         kb_line = f"\n- The knowledge base currently holds: {listed}{more}."
     else:

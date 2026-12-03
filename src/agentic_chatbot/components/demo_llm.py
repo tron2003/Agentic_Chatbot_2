@@ -112,6 +112,14 @@ class DemoChatModel(BaseChatModel):
                 f"A real model would synthesise them here.\n\n### Sources found\n{bullets}"
             ))
 
+        if "standalone search query" in human:
+            # Demo rewrite: put the earlier user question's topic in front of a follow-up.
+            latest = human.split("Latest message:")[-1].split("Standalone search query:")[0].strip()
+            earlier = re.findall(r"^User: (.+)$", human.split("Latest message:")[0], re.M)
+            if earlier and re.search(r"\b(it|its|they|them|their|this|that|those|these)\b", latest, re.I):
+                return AIMessage(content=f"{latest} ({earlier[-1].strip()[:120]})")
+            return AIMessage(content=latest)
+
         if "conversation title" in human:
             words = re.sub(r"[^\w\s]", "", question.split("Message:")[-1]).split()
             return AIMessage(content=" ".join(words[:5]).capitalize() or "New chat")

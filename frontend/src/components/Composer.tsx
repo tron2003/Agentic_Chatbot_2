@@ -2,7 +2,7 @@ import { forwardRef, memo, useCallback, useImperativeHandle, useRef, useState, t
 import { ArrowUp, CircleAlert, CircleCheck, Loader2, Paperclip, Square, Telescope, Upload, X } from 'lucide-react';
 import { useChat } from '@/lib/chat-store';
 import type { Attachment } from '@/lib/types';
-import { UPLOAD_ACCEPT, UPLOAD_TYPES_LABEL } from '@/lib/uploads';
+import { progressLabel, UPLOAD_ACCEPT, UPLOAD_TYPES_LABEL, type UploadProgress } from '@/lib/uploads';
 import { cn, formatBytes } from '@/lib/utils';
 
 interface Pending {
@@ -11,6 +11,8 @@ interface Pending {
   status: 'uploading' | 'ok' | 'error';
   doc?: Attachment;
   error?: string;
+  /** Indexing stage and percentage while uploading. */
+  progress?: UploadProgress;
 }
 
 export interface ComposerHandle {
@@ -83,7 +85,14 @@ export const Composer = memo(
         if (!list.length) return;
         const batch: Pending[] = list.map((f, i) => ({ key: `${Date.now()}-${i}-${f.name}`, name: f.name, status: 'uploading' }));
         setFiles((prev) => [...prev, ...batch]);
-        const res = await upload(list);
+        const res = await upload(list, (progress) =>
+          setFiles((prev) =>
+            prev.map((p) => {
+              const idx = batch.findIndex((b) => b.key === p.key);
+              return idx === -1 || p.status !== 'uploading' ? p : { ...p, progress: progress[idx] };
+            }),
+          ),
+        );
         setFiles((prev) =>
           prev.map((p) => {
             const idx = batch.findIndex((b) => b.key === p.key);
@@ -160,9 +169,15 @@ export const Composer = memo(
             {files.map((f) => (
               <li
                 key={f.key}
-                title={f.status === 'error' ? f.error : f.status === 'uploading' ? 'Adding to your library…' : 'Added to your library'}
+                title={
+                  f.status === 'error'
+                    ? f.error
+                    : f.status === 'uploading'
+                      ? f.progress ? progressLabel(f.progress) : 'Adding to your library…'
+                      : 'Added to your library'
+                }
                 className={cn(
-                  'animate-chip-in inline-flex max-w-[16rem] items-center gap-1.5 rounded-lg border px-2 py-1 text-[12.5px] transition-colors',
+                  'animate-chip-in relative inline-flex max-w-[16rem] items-center gap-1.5 overflow-hidden rounded-lg border px-2 py-1 text-[12.5px] transition-colors',
                   f.status === 'error' && 'border-danger/50 bg-danger/10 text-danger',
                   f.status === 'uploading' && 'border-line bg-raised text-muted',
                   f.status === 'ok' && 'border-route-agent/40 bg-raised text-ink',
@@ -176,6 +191,16 @@ export const Composer = memo(
                   <CircleAlert className="size-3.5 shrink-0" />
                 )}
                 <span className="truncate">{f.name}</span>
+                {f.status === 'uploading' && f.progress && f.progress.percent > 0 && (
+                  <span className="shrink-0 tabular-nums text-faint">{f.progress.percent}%</span>
+                )}
+                {f.status === 'uploading' && (
+                  <span
+                    aria-hidden
+                    className="absolute inset-x-0 bottom-0 h-0.5 origin-left bg-route-docs transition-transform duration-300"
+                    style={{ transform: `scaleX(${(f.progress?.percent ?? 0) / 100})` }}
+                  />
+                )}
                 <button
                   type="button"
                   onClick={() => setFiles((prev) => prev.filter((p) => p.key !== f.key))}

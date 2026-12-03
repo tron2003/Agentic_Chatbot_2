@@ -28,3 +28,6 @@ frontend/.env.local
 
 # local notes
 DEPLOYMENT.md
+
+# eval results (evals/run_eval.py)
+evals/results/

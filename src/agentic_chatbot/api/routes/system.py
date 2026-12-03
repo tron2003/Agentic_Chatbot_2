@@ -8,13 +8,16 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 
 from agentic_chatbot.api.security import require_api_key
+from agentic_chatbot.components.embedding_runtime import status as embedding_status
 from agentic_chatbot.components.llm_loader import describe_llm
+from agentic_chatbot.components.reranker import describe as describe_reranker
 from agentic_chatbot.core.settings import get_settings
 from agentic_chatbot.integrations.registry import describe as describe_integrations
 from agentic_chatbot.integrations.registry import probe_agents
 from agentic_chatbot.mcp.mcp_manager import mcp_manager
 from agentic_chatbot.services.knowledge_base import get_knowledge_base
 from agentic_chatbot.services.long_term_memory import long_term_enabled, memory_backend
+from agentic_chatbot.services.query_rewriter import rewrite_enabled
 from agentic_chatbot.services.store import get_store
 from agentic_chatbot.tools.mcp_tools import get_agent_tools
 from agentic_chatbot.tools.web_tool import web_search_available, web_search_provider_label
@@ -70,7 +73,13 @@ async def meta(request: Request):
         "web_search": web_search_available(),
         "web_search_provider": web_search_provider_label(),
         "tools": [t.name for t in get_agent_tools()],
-        "knowledge_base": {"backend": kb.backend, "documents": len(await kb.document_names())},
+        "knowledge_base": {
+            "backend": kb.backend,
+            "documents": len(await kb.document_names()),
+            "embeddings": embedding_status(),   # is the embedding model loaded, time limits
+            "rerank": describe_reranker(),       # small cross-encoder that re-orders the passages
+            "rewrite_query": rewrite_enabled(),  # follow-ups rewritten into standalone search queries
+        },
         "persistence": get_store().backend,
         "memory": {
             # short-term: the conversation thread (LangGraph checkpointer); long-term: facts across chats (store)

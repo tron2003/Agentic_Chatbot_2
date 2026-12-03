@@ -72,6 +72,8 @@ class Source(BaseModel):
     page: int | None = None
     snippet: str | None = None
     index: int | None = None
+    doc_id: str | None = None   # document passages: which file and which passage, so the full
+    chunk: int | None = None    # text can be fetched from /api/documents/{doc_id}/passages/{chunk}
 
 
 class MessageOut(BaseModel):
@@ -169,6 +171,62 @@ class UploadResponse(BaseModel):
     results: list[UploadResult]
     documents_added: int
     chunks_added: int
+
+
+class IngestJobOut(BaseModel):
+    id: str
+    name: str
+    size_bytes: int
+    project_id: str | None = None
+    status: str          # queued | parsing | embedding | saving | done | error
+    done: int = 0        # passages embedded so far
+    total: int = 0       # passages in the file, once parsed
+    percent: int = 0
+    error: str | None = None
+    document: DocumentOut | None = None
+    created_at: float
+    updated_at: float
+
+
+class IngestJobsResponse(BaseModel):
+    jobs: list[IngestJobOut]
+    missing: list[str] = Field(default_factory=list, description="Job ids the server doesn't know (it restarted)")
+
+
+class HistoryTurn(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(..., max_length=20000)
+
+
+class SearchRequest(BaseModel):
+    query: str = Field(..., min_length=1, max_length=4000)
+    history: list[HistoryTurn] = Field(default_factory=list, max_length=40,
+                                       description="Earlier turns, oldest first; used to rewrite a follow-up")
+    project_id: str | None = Field(None, max_length=64, description="Search a project's documents (default: the general library)")
+    all_documents: bool = Field(False, description="Search every document, ignoring projects")
+    rewrite: bool | None = Field(None, description="Rewrite the query using history (default: rag.rewrite_query)")
+    rerank: bool | None = Field(None, description="Rerank candidates (default: rag.rerank)")
+    k: int | None = Field(None, ge=1, le=50)
+
+
+class PassageOut(BaseModel):
+    doc_id: str
+    chunk: int
+    source_name: str
+    page: int | None = None
+    text: str
+    rank: int | None = None
+    retrieval_rank: int | None = None
+    rerank_score: float | None = None
+
+
+class SearchResponse(BaseModel):
+    query: str
+    search_query: str = Field(..., description="The query actually searched (rewritten when rewriting applied)")
+    rewritten: bool
+    reranked: bool
+    elapsed_ms: int
+    passages: list[PassageOut]
 
 
 class MemoryOut(BaseModel):

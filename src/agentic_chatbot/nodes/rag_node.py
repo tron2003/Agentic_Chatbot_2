@@ -1,4 +1,8 @@
-"""RAG route: retrieve passages from the knowledge base, answer with citations."""
+"""RAG route: retrieve passages from the knowledge base, answer with citations.
+
+Retrieval (services/retrieval.py) rewrites a follow-up into a standalone query
+first ("its limits" → "limitations of MuRAG"), searches, and reranks.
+"""
 
 from __future__ import annotations
 
@@ -13,7 +17,7 @@ from agentic_chatbot.exception.exception import VectorStoreException
 from agentic_chatbot.logging.logging_utils import ExecutionTimer
 from agentic_chatbot.nodes.events import emit, step
 from agentic_chatbot.prompts.rag_prompt import build_rag_prompt
-from agentic_chatbot.services.knowledge_base import get_knowledge_base
+from agentic_chatbot.services.retrieval import retrieve
 from agentic_chatbot.utils.message_builder import context_window, latest_user_text, message_text, strip_think
 
 logger = logging.getLogger(__name__)
@@ -26,8 +30,13 @@ async def rag_node(state: Chatbot, config: RunnableConfig) -> dict:
         step("retrieval", "Searching your documents", question[:160], step_id=step_id, status="running")
 
         failed = False
+        search_query = question
         try:
-            docs = await get_knowledge_base().search(question)
+            result = await retrieve(question, state.messages, state.summary, config=config)
+            docs, search_query = result.docs, result.search_query
+            if result.rewritten:
+                step("retrieval", "Searching your documents", f"Searching for: {search_query[:160]}",
+                     step_id=step_id, status="running")
         except VectorStoreException as exc:
             logger.error("Retrieval failed: %s", exc)
             step("retrieval", "Document search failed", exc.public_message, step_id=step_id, status="error")
@@ -45,13 +54,17 @@ async def rag_node(state: Chatbot, config: RunnableConfig) -> dict:
                 "title": name,
                 "page": page,
                 "doc_id": doc.metadata.get("doc_id"),
+                "chunk": doc.metadata.get("chunk"),
                 "snippet": doc.page_content.strip()[:280],
             })
 
         files = sorted({s["title"] for s in sources})
         if docs:
-            step("retrieval", f"Found {len(docs)} passage{'s' if len(docs) != 1 else ''} in {len(files)} document{'s' if len(files) != 1 else ''}",
-                 ", ".join(files), step_id=step_id)
+            found = f"Found {len(docs)} passage{'s' if len(docs) != 1 else ''} in {len(files)} document{'s' if len(files) != 1 else ''}"
+            detail = ", ".join(files)
+            if search_query != question:
+                detail = f"Searched for: {search_query[:160]} · {detail}"
+            step("retrieval", found, detail, step_id=step_id)
             emit({"type": "sources", "items": sources})
         elif not failed:
             step("retrieval", "No matching passages", "Answering with what the model knows.", step_id=step_id)

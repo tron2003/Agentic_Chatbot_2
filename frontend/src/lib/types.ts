@@ -25,6 +25,8 @@ export interface Source {
   page?: number | null;
   snippet?: string | null;
   index?: number | null;
+  doc_id?: string | null;
+  chunk?: number | null;
 }
 
 export interface Attachment {
@@ -127,6 +129,29 @@ export interface DocumentInfo {
   chunks: number;
   created_at: string;
   project_id?: string | null;
+}
+
+export type UploadJobStatus = 'queued' | 'parsing' | 'embedding' | 'saving' | 'done' | 'error';
+
+/** One file being indexed in the background (POST /api/documents/jobs). */
+export interface UploadJob {
+  id: string;
+  name: string;
+  size_bytes: number;
+  project_id?: string | null;
+  status: UploadJobStatus;
+  done: number;
+  total: number;
+  percent: number;
+  error?: string | null;
+  document?: DocumentInfo | null;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface UploadJobsResponse {
+  jobs: UploadJob[];
+  missing: string[];
 }
 
 export interface UploadResponse {

@@ -1,5 +1,34 @@
 # Changelog
 
+## Unreleased (2026-12-03)
+
+### Fixed: uploads stuck on "uploading"
+- Every embedding call now has a time limit (`components/embedding_runtime.py`): `embeddings.timeout_seconds` (60) per batch or search once the model is loaded, `load_timeout_seconds` (180) while Ollama may still be loading it. A timeout ends in a clear error ("didn't answer within 60 s… close a few apps") instead of an endless spinner. The Ollama HTTP client has a matching timeout, so stuck requests don't hold a thread.
+- Passages are embedded in batches (`embeddings.batch_size`, 16). If a batch fails, the passages already added are removed again, so a failed upload leaves nothing half-indexed.
+- `embeddings.ollama.keep_alive` (`30m`, `OLLAMA_KEEP_ALIVE`) keeps the embedding model loaded between calls instead of Ollama's 5 minutes, and `warmup` (on) loads it in the background at startup, so the first upload or question no longer waits ~80 s.
+- New `POST /api/documents/jobs`: files are saved, the request answers at once with one job per file, and indexing runs in the background (one file at a time). `GET /api/documents/jobs?ids=…` reports `status` (queued, parsing, embedding, saving, done, error), `done`/`total` passages and `percent`. `POST /api/documents` still indexes before answering, for scripts.
+- The composer's file chips show the stage and percentage with a progress bar; the library panel shows "2 of 5 files · 40%". The browser gives up on sending after 60 s + 15 s per MB, on a job with no progress for 5 minutes, and on jobs the server forgot after a restart, each with a message saying why.
+
+### Added: query rewriting for follow-ups
+- `services/query_rewriter.py`: before searching, the routing model rewrites a follow-up ("how long is it kept there?") into a standalone query using the recent conversation. The first message of a chat skips it; a failure or timeout (`rag.rewrite_timeout_seconds`, 15) uses the question as typed. `rag.rewrite_query` / `RAG_REWRITE_QUERY` switches it off.
+- Both the rewritten and the original question are searched and their candidates merged, so a rewrite that drifts can't lose the passages the original would have found. The timeline shows "Searched for: …".
+
+### Added: reranker that runs on the CPU
+- `components/reranker.py` gains a FlashRank backend (`rag.rerank_backend: flashrank`, the default): ONNX, no PyTorch. `ms-marco-MiniLM-L-12-v2` (~34 MB) by default, `ms-marco-TinyBERT-L-2-v2` (~4 MB) for the fastest option. The model downloads once into `workspace/models/flashrank`. `cross-encoder` keeps the sentence-transformers option.
+- Reranking is on by default (`RAG_RERANK`): vector search returns `rag.rerank_candidates` (20), the reranker keeps the best `k`. If FlashRank isn't installed or the model can't load, it's skipped with one warning; a rerank error keeps the vector order.
+- `/api/meta` reports the embedding model's state, the reranker and whether rewriting is on.
+
+### Added: eval harness with an LLM judge (`evals/`, see evals/README.md)
+- `python evals/run_eval.py` runs a dataset against the running server inside its own "Eval: <name>" project.
+- Retrieval: Hit@k, Recall@k, MRR and nDCG@k against gold quotes, for baseline, +rewrite, +rerank and both, split into follow-up and standalone questions.
+- Answers: route accuracy, required facts, citation validity and precision, declining unanswerable questions; plus an LLM judge for faithfulness (claim by claim), correctness against a reference answer, relevance and abstention, with `--judge-runs` to measure the judge's stability.
+- `python evals/agreement.py` writes a blind labelling sheet and scores the judge against your labels (agreement, Cohen's kappa, disagreements).
+- Sample dataset: 22 questions over two made-up service handbooks (follow-ups, distractors, a cross-document question, unanswerable questions).
+- New endpoints used by the harness: `POST /api/documents/search` (the document-Q&A retrieval, with `rewrite`/`rerank` switches) and `GET /api/documents/{doc_id}/passages/{chunk}`. Document sources now carry `doc_id` and `chunk`.
+
+### Tests
+- `tests/test_retrieval_quality.py` (15) and `tests/test_evals.py` (11); frontend `uploads.test.ts` (5). pytest 160 passed, vitest 49, tsc, ruff and the build clean.
+
 ## 2.6.0 (branch feature/connector-hub, 2026-11-27)
 
 ### Added: Projects

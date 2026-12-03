@@ -17,8 +17,10 @@ from fastapi.staticfiles import StaticFiles
 from agentic_chatbot.api.middleware import RequestContextMiddleware
 from agentic_chatbot.api.routes import chat, connections, documents, history, models, projects, system
 from agentic_chatbot.api.routes import memory as memory_routes
+from agentic_chatbot.components.embedding_runtime import warm_up, warmup_enabled
 from agentic_chatbot.components.llm_loader import describe_llm
 from agentic_chatbot.components.memory import MemoryLoader
+from agentic_chatbot.components.reranker import get_reranker, rerank_settings
 from agentic_chatbot.core.context import get_request_id
 from agentic_chatbot.core.db import check_postgres
 from agentic_chatbot.core.logging import configure_logging
@@ -31,6 +33,7 @@ from agentic_chatbot.integrations.registry import probe_agents
 from agentic_chatbot.integrations.webhooks import dispatcher
 from agentic_chatbot.mcp.mcp_manager import mcp_manager
 from agentic_chatbot.pipelines.chatbot_pipeline import ChatbotPipeline
+from agentic_chatbot.services.ingest_jobs import get_ingest_jobs
 from agentic_chatbot.services.long_term_memory import set_memory_store
 from agentic_chatbot.services.spreadsheets import warm_cache
 from agentic_chatbot.services.store import init_store
@@ -76,10 +79,16 @@ async def lifespan(app: FastAPI):
             probe = asyncio.create_task(probe_agents())  # don't block startup on slow agents
             # Parse stored spreadsheets in the background (keep a reference so the task isn't garbage-collected).
             app.state.sheet_warmup = asyncio.create_task(asyncio.to_thread(warm_cache))
+            # Load the embedding model (and the reranker) in the background, so the first
+            # upload or document question doesn't wait for them.
+            app.state.model_warmup = asyncio.create_task(_warm_retrieval()) if warmup_enabled() else None
             try:
                 yield
             finally:
                 probe.cancel()
+                if app.state.model_warmup is not None:
+                    app.state.model_warmup.cancel()
+                await get_ingest_jobs().shutdown()
                 app.state.pipeline = None
                 await dispatcher.drain()
     finally:
@@ -87,6 +96,12 @@ async def lifespan(app: FastAPI):
         await memory.close()
         await store.close()
         logger.info("Shut down cleanly")
+
+
+async def _warm_retrieval() -> None:
+    await warm_up()
+    if rerank_settings()["enabled"]:
+        await asyncio.to_thread(get_reranker)
 
 
 def _warn_open_integrations() -> None:

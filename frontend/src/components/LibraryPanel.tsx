@@ -2,8 +2,24 @@ import { useEffect, useRef, useState, type DragEvent } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { FileText, Loader2, Trash2, Upload, X } from 'lucide-react';
 import { useChat } from '@/lib/chat-store';
-import { UPLOAD_ACCEPT, UPLOAD_TYPES_LABEL } from '@/lib/uploads';
+import { UPLOAD_ACCEPT, UPLOAD_TYPES_LABEL, type UploadProgress } from '@/lib/uploads';
 import { cn, formatBytes } from '@/lib/utils';
+
+/** "3 of 5 files · 42%": overall progress of a batch, from each file's indexing job. */
+function BatchProgress({ progress }: { progress: UploadProgress[] }) {
+  const finished = progress.filter((p) => p.status === 'done' || p.status === 'error').length;
+  const percent = Math.round(progress.reduce((n, p) => n + (p.status === 'error' ? 100 : p.percent), 0) / progress.length);
+  return (
+    <span className="flex w-full max-w-[16rem] flex-col items-center gap-1" aria-live="polite">
+      <span className="text-[12.5px] text-muted">
+        {finished} of {progress.length} {progress.length === 1 ? 'file' : 'files'} · {percent}%
+      </span>
+      <span className="h-1 w-full overflow-hidden rounded-full bg-sunk">
+        <span className="block h-full rounded-full bg-route-docs transition-[width] duration-300" style={{ width: `${percent}%` }} />
+      </span>
+    </span>
+  );
+}
 
 async function filesFromDrop(e: DragEvent): Promise<File[]> {
   const out: File[] = [];
@@ -32,6 +48,7 @@ export function LibraryPanel({ open, onClose }: { open: boolean; onClose: () => 
   // Inside a project this is the project's files; elsewhere the general library (files outside projects).
   const { scopedDocuments: documents, upload, removeDocument, refreshDocuments, meta, activeProject } = useChat();
   const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState<UploadProgress[]>([]);
   const [dragging, setDragging] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -47,8 +64,9 @@ export function LibraryPanel({ open, onClose }: { open: boolean; onClose: () => 
   const add = async (files: File[]) => {
     if (!files.length) return;
     setBusy(true);
-    await upload(files);
+    await upload(files, setProgress);
     setBusy(false);
+    setProgress([]);
   };
 
   const totalChunks = documents.reduce((n, d) => n + d.chunks, 0);
@@ -125,6 +143,7 @@ export function LibraryPanel({ open, onClose }: { open: boolean; onClose: () => 
               >
                 {busy ? <Loader2 className="size-6 animate-spin text-route-docs" /> : <Upload className="size-6 text-route-docs" />}
                 <span className="text-[14.5px] font-semibold text-ink">{busy ? 'Reading and indexing' : 'Add files or drop a folder'}</span>
+                {busy && progress.length > 0 && <BatchProgress progress={progress} />}
                 <span className="text-[12.5px] text-muted">
                   {UPLOAD_TYPES_LABEL}, up to {meta?.limits.max_upload_mb ?? 25} MB each
                 </span>

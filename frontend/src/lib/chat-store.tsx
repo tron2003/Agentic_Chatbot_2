@@ -5,6 +5,7 @@ import type {
   UIMessage, UploadResponse,
 } from './types';
 import { charsPerSecond, readTypingSpeed, saveTypingSpeed, Typewriter, type TypingSpeed } from './typing';
+import { sendTimeoutFor, uploadWithProgress, type UploadProgress } from './uploads';
 import { fromStored, uid } from './utils';
 
 export interface Toast {
@@ -60,7 +61,8 @@ interface ChatActions {
   remove: (id: string) => Promise<void>;
   searchConversations: (q: string) => Promise<void>;
   refreshDocuments: () => Promise<void>;
-  upload: (files: File[]) => Promise<UploadResponse | null>;
+  /** Upload and index files; ``onProgress`` gets each file's stage and percentage while it's indexed. */
+  upload: (files: File[], onProgress?: (progress: UploadProgress[]) => void) => Promise<UploadResponse | null>;
   removeDocument: (id: string) => Promise<void>;
   clearDocuments: () => Promise<void>;
   exportConversation: (id: string) => Promise<void>;
@@ -627,9 +629,19 @@ export function ChatProvider({ children }: { children: ReactNode }) {
 
   // ── documents ─────────────────────────────────────────────────────────────
   const upload = useCallback(
-    async (files: File[]) => {
+    async (files: File[], onProgress?: (progress: UploadProgress[]) => void) => {
+      const projectId = projectRef.current;
       try {
-        const res = await api.upload(files, projectRef.current);
+        // Files are indexed in the background; poll their jobs so the chips can show progress.
+        const res = await uploadWithProgress(
+          files.map((f) => f.name),
+          {
+            start: (signal) => api.startUpload(files, projectId, signal),
+            poll: (ids) => api.uploadJobs(ids),
+            onProgress,
+            sendTimeoutMs: sendTimeoutFor(files),
+          },
+        );
         await refreshDocuments();
         refreshMeta();
         if (projectRef.current) void refreshProjects();

@@ -14,6 +14,28 @@ def embedding_provider() -> str:
     return str(config_section("embeddings").get("provider") or "ollama").lower()
 
 
+def _seconds(key: str, default: float) -> float:
+    try:
+        return max(1.0, float(config_section("embeddings").get(key) or default))
+    except (TypeError, ValueError):
+        return default
+
+
+def batch_timeout() -> float:
+    """Time limit for one embedding call once the model is loaded."""
+    return _seconds("timeout_seconds", 60.0)
+
+
+def load_timeout() -> float:
+    """Time limit for a call that may have to load the model first."""
+    return max(_seconds("load_timeout_seconds", 180.0), batch_timeout())
+
+
+def request_timeout() -> float:
+    """HTTP timeout for the embedding client: a little longer than the longest time limit."""
+    return load_timeout() + 5.0
+
+
 @lru_cache(maxsize=1)
 def get_embeddings() -> Embeddings:
     cfg = config_section("embeddings")
@@ -23,9 +45,15 @@ def get_embeddings() -> Embeddings:
         from langchain_ollama import OllamaEmbeddings
 
         block = cfg.get("ollama") or {}
+        keep_alive = str(block.get("keep_alive") or "").strip() or None
         return OllamaEmbeddings(
             model=block.get("model", "qwen3-embedding:0.6b"),
             base_url=block.get("base_url", "http://127.0.0.1:11434"),
+            # Keep the model loaded between calls, so uploads and searches don't wait ~80 s for a reload.
+            keep_alive=int(keep_alive) if keep_alive and keep_alive.lstrip("-").isdigit() else keep_alive,
+            # The HTTP client gives up too, so a stuck request doesn't hold a worker thread forever
+            # (components/embedding_runtime.py also puts a time limit on each call).
+            client_kwargs={"timeout": request_timeout()},
         )
 
     if provider == "openai":

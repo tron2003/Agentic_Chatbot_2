@@ -5,6 +5,13 @@ Every chunk gets a deterministic ID (``<doc_id>:<n>``) that is recorded in the
 document registry, so a single document can be removed from the vector store
 later. Blocking work (parsing, embedding, similarity search) runs in a worker
 thread so it never stalls the event loop.
+
+Indexing embeds passages in batches (``embeddings.batch_size``), each with a
+time limit (components/embedding_runtime.py), and reports progress after every
+batch; if a batch fails, the passages already added are removed again.
+Searching can take several queries (the question and its rewritten form),
+merges their candidates and reranks them with a small cross-encoder
+(components/reranker.py).
 """
 
 from __future__ import annotations
@@ -12,14 +19,16 @@ from __future__ import annotations
 import asyncio
 import logging
 import uuid
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
 from langchain_core.documents import Document
 
 from agentic_chatbot.components.embedding_loader import embedding_provider
+from agentic_chatbot.components.embedding_runtime import EmbeddingTimeout, run_embedding
 from agentic_chatbot.components.ollama_service import ensure_ollama
-from agentic_chatbot.components.reranker import get_reranker
+from agentic_chatbot.components.reranker import get_reranker, rerank_settings
 from agentic_chatbot.components.vector_store_loader import get_vector_store, vector_backend
 from agentic_chatbot.core.scope import current_scope
 from agentic_chatbot.core.settings import config_section
@@ -30,6 +39,9 @@ from agentic_chatbot.services.store import get_store
 from agentic_chatbot.utils.document_loader import DocumentLoader
 
 logger = logging.getLogger(__name__)
+
+# progress(stage, done, total): stage is "parsing", "embedding" or "saving"; done/total count passages.
+Progress = Callable[[str, int, int], None]
 
 
 def _embedding_hint(exc: Exception, fallback: str) -> str:
@@ -91,7 +103,9 @@ class KnowledgeBase:
         return bool(await self.document_names())
 
     async def ingest_file(self, path: Path, display_name: str, size_bytes: int,
-                          project_id: str | None = None) -> dict[str, Any]:
+                          project_id: str | None = None, progress: Progress | None = None) -> dict[str, Any]:
+        report = progress or (lambda stage, done, total: None)
+        report("parsing", 0, 0)
         cfg = config_section("rag")
         loader = DocumentLoader(int(cfg.get("chunk_size", 1000)), int(cfg.get("chunk_overlap", 150)))
         try:
@@ -112,22 +126,8 @@ class KnowledgeBase:
         for i, chunk in enumerate(chunks):
             chunk.metadata.update({"doc_id": doc_id, "source_name": display_name, "chunk": i})
 
-        try:
-            await ensure_embeddings_ready()
-            # Opening the store can touch the database: keep it off the event loop.
-            store = await asyncio.to_thread(get_vector_store)
-            await asyncio.to_thread(store.add_documents, chunks, ids=ids)
-        except VectorStoreException:
-            raise
-        except Exception as exc:
-            raise VectorStoreException(
-                f"Embedding/indexing failed for {display_name}: {exc}",
-                public_message=_embedding_hint(
-                    exc,
-                    "Couldn't index the file. Check that the embedding model is reachable "
-                    "(EMBEDDING_PROVIDER / OLLAMA_BASE_URL).",
-                ),
-            ) from exc
+        await self._index(chunks, ids, display_name, report)
+        report("saving", len(chunks), len(chunks))
 
         record = {
             "id": doc_id,
@@ -150,6 +150,45 @@ class KnowledgeBase:
         emit_event("document.ingested", {k: v for k, v in record.items() if k != "chunk_ids"})
         logger.info("Ingested document", extra={"doc_id": doc_id, "chunks": len(chunks)})
         return record
+
+    async def _index(self, chunks: list[Document], ids: list[str], display_name: str, report: Progress) -> None:
+        """Embed and store the passages in batches, with a time limit per batch and progress after each."""
+        batch_size = max(1, int(config_section("embeddings").get("batch_size") or 16))
+        total, added, attempted = len(chunks), 0, 0
+        report("embedding", 0, total)
+        store = None
+        try:
+            await ensure_embeddings_ready()
+            # Opening the store can touch the database: keep it off the event loop.
+            store = await asyncio.to_thread(get_vector_store)
+            for start in range(0, total, batch_size):
+                batch, batch_ids = chunks[start:start + batch_size], ids[start:start + batch_size]
+                attempted = start + len(batch)
+                await run_embedding(store.add_documents, batch, ids=batch_ids,
+                                    what=f"indexing {display_name} ({start + len(batch)}/{total} passages)")
+                added += len(batch)
+                report("embedding", added, total)
+        except Exception as exc:
+            if store is not None and attempted:
+                # Includes the batch that failed: a timed-out call may still finish in its worker thread.
+                await self._remove_vectors(store, ids[:attempted])
+            if isinstance(exc, VectorStoreException):
+                raise
+            raise VectorStoreException(
+                f"Embedding/indexing failed for {display_name}: {exc}",
+                public_message=_embedding_hint(
+                    exc,
+                    "Couldn't index the file. Check that the embedding model is reachable "
+                    "(EMBEDDING_PROVIDER / OLLAMA_BASE_URL).",
+                ),
+            ) from exc
+
+    @staticmethod
+    async def _remove_vectors(store: Any, ids: list[str]) -> None:
+        try:
+            await asyncio.to_thread(store.delete, ids)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Couldn't remove %d half-indexed passages: %s", len(ids), exc)
 
     async def delete_document(self, doc_id: str) -> bool:
         record = await get_store().get_document(doc_id)
@@ -175,35 +214,90 @@ class KnowledgeBase:
         self._invalidate()
         return len(docs)
 
-    async def search(self, query: str) -> list[Document]:
+    async def search(self, query: str, *, extra_queries: Sequence[str] = (), rerank: bool | None = None,
+                     k: int | None = None) -> list[Document]:
+        """The ``k`` passages that best answer ``query``, inside the current scope.
+
+        ``extra_queries`` are searched too and their candidates merged in (for
+        example the question as typed, next to its rewritten form). The
+        candidates are then reranked against ``query`` when reranking is on
+        (``rerank`` overrides ``rag.rerank``; the eval harness compares both).
+        """
         cfg = config_section("rag")
-        k = int(cfg.get("k", 6))
+        k = int(k or cfg.get("k", 6))
         scope = current_scope()
         if scope is not None and not scope.doc_ids:
             return []  # this project (or the general library) has no documents
+        rr = rerank_settings()
+        use_rerank = rr["enabled"] if rerank is None else rerank
+        reranker = get_reranker() if use_rerank else None
+        candidates = max(k, int(cfg.get("rerank_candidates", 20))) if reranker else k
+
         await ensure_embeddings_ready()
         store = await asyncio.to_thread(get_vector_store)
         extra = {"filter": _vector_filter(store, scope.doc_ids)} if scope is not None else {}
-        try:
-            docs = await asyncio.to_thread(
-                store.max_marginal_relevance_search,
-                query,
-                k=k if not cfg.get("rerank") else max(k * 2, 10),
-                fetch_k=int(cfg.get("fetch_k", 24)),
-                lambda_mult=float(cfg.get("lambda_mult", 0.6)),
-                **extra,
-            )
-        except Exception as exc:
-            raise VectorStoreException(
-                f"Similarity search failed: {exc}",
-                public_message=_embedding_hint(exc, "Searching your documents failed. Check the embedding model."),
-            ) from exc
+        queries = list(dict.fromkeys(q.strip() for q in (query, *extra_queries) if q and q.strip()))
+        results: list[list[Document]] = []
+        for q in queries:
+            try:
+                results.append(await run_embedding(
+                    store.max_marginal_relevance_search,
+                    q,
+                    k=candidates,
+                    fetch_k=max(int(cfg.get("fetch_k", 24)), candidates * 2),
+                    lambda_mult=float(cfg.get("lambda_mult", 0.6)),
+                    what="searching your documents",
+                    **extra,
+                ))
+            except EmbeddingTimeout:
+                raise
+            except Exception as exc:
+                raise VectorStoreException(
+                    f"Similarity search failed: {exc}",
+                    public_message=_embedding_hint(exc, "Searching your documents failed. Check the embedding model."),
+                ) from exc
 
-        if cfg.get("rerank") and docs:
-            reranker = get_reranker(str(cfg.get("rerank_model")))
-            if reranker:
-                docs = await asyncio.to_thread(reranker.rerank, query, docs, int(cfg.get("rerank_top_k", k)))
+        docs = _merge(results)
+        for rank, doc in enumerate(docs, start=1):
+            doc.metadata["retrieval_rank"] = rank
+        if reranker and docs:
+            try:
+                return await asyncio.to_thread(reranker.rerank, queries[0], docs, k)
+            except Exception as exc:  # noqa: BLE001 - keep the vector order rather than fail the answer
+                logger.warning("Rerank failed, keeping vector order: %s", exc)
         return docs[:k]
+
+    async def get_passage(self, doc_id: str, chunk: int) -> Document | None:
+        """One stored passage by document and position (``<doc_id>:<chunk>``), or None."""
+        record = await get_store().get_document(doc_id)
+        if not record or f"{doc_id}:{chunk}" not in set(record.get("chunk_ids") or []):
+            return None
+        store = await asyncio.to_thread(get_vector_store)
+        try:
+            found = await asyncio.to_thread(store.get_by_ids, [f"{doc_id}:{chunk}"])
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Couldn't read passage %s:%s: %s", doc_id, chunk, exc)
+            return None
+        return found[0] if found else None
+
+
+def _passage_key(doc: Document) -> tuple[Any, ...]:
+    meta = doc.metadata
+    if meta.get("doc_id") is not None and meta.get("chunk") is not None:
+        return (meta["doc_id"], meta["chunk"])
+    return (doc.page_content,)
+
+
+def _merge(results: list[list[Document]]) -> list[Document]:
+    """Interleave several ranked lists (1st of each, then 2nd of each…), dropping repeats."""
+    seen: set[tuple[Any, ...]] = set()
+    merged: list[Document] = []
+    for row in range(max((len(r) for r in results), default=0)):
+        for ranked in results:
+            if row < len(ranked) and (key := _passage_key(ranked[row])) not in seen:
+                seen.add(key)
+                merged.append(ranked[row])
+    return merged
 
 
 _kb = KnowledgeBase()

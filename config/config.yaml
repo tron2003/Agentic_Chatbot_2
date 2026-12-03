@@ -49,12 +49,21 @@ llm:
 embeddings:
   # ollama | openai | fake ("fake" is deterministic and only for tests/demo)
   provider: ${EMBEDDING_PROVIDER:-ollama}
+  # Time limits, so a slow or stuck embedding model ends in a clear error instead of an endless spinner.
+  timeout_seconds: ${EMBED_TIMEOUT_SECONDS:-60}         # one batch of passages, or one search, once the model is loaded
+  load_timeout_seconds: ${EMBED_LOAD_TIMEOUT_SECONDS:-180}  # the first call, while Ollama loads the model (~80 s on a busy laptop)
+  batch_size: ${EMBED_BATCH_SIZE:-16}                   # passages embedded per call; the file chip shows progress per batch
   ollama:
     # 0.6b: 639 MB, 1024-dim vectors. Changing the model later means re-adding your documents.
     model: ${OLLAMA_EMBED_MODEL:-qwen3-embedding:0.6b}
     base_url: ${OLLAMA_BASE_URL:-http://127.0.0.1:11434}
     # Start `ollama serve` when a local Ollama isn't running (development only).
     autostart: ${OLLAMA_AUTOSTART:-true}
+    # How long Ollama keeps the model loaded after a call (Ollama's own default is 5m, then the next
+    # upload or search waits for a reload). "-1" keeps it loaded; "0" unloads at once to save RAM.
+    keep_alive: ${OLLAMA_KEEP_ALIVE:-30m}
+    # Load the model in the background when the server starts, so the first upload or search is fast.
+    warmup: ${OLLAMA_WARMUP:-true}
   openai:
     model: ${OPENAI_EMBED_MODEL:-text-embedding-3-small}
     api_key: ${OPENAI_API_KEY}
@@ -64,8 +73,18 @@ rag:
   k: 6                 # passages sent to the model
   fetch_k: 24          # candidates considered by MMR
   lambda_mult: 0.6     # MMR diversity (0 = diverse, 1 = similar)
-  rerank: false        # cross-encoder rerank; needs `pip install sentence-transformers`
-  rerank_model: cross-encoder/ms-marco-MiniLM-L-6-v2
+  # Rewrite follow-up questions ("what about its limits?") into standalone search queries
+  # using the recent conversation, with the routing model. Falls back to the question itself.
+  rewrite_query: ${RAG_REWRITE_QUERY:-true}
+  rewrite_timeout_seconds: 15
+  # Rerank the candidates with a small cross-encoder before sending the top k to the model.
+  # flashrank: ONNX on the CPU, no PyTorch (pip install flashrank). The model downloads once
+  #   into workspace/models: ms-marco-MiniLM-L-12-v2 (~34 MB, better) or ms-marco-TinyBERT-L-2-v2 (~4 MB, fastest).
+  # cross-encoder: sentence-transformers (pulls in PyTorch), e.g. cross-encoder/ms-marco-MiniLM-L-6-v2.
+  rerank: ${RAG_RERANK:-true}
+  rerank_backend: ${RAG_RERANK_BACKEND:-flashrank}
+  rerank_model: ${RAG_RERANK_MODEL:-ms-marco-MiniLM-L-12-v2}
+  rerank_candidates: 20   # passages the reranker scores (k of them are kept)
   chunk_size: 1000
   chunk_overlap: 150
 

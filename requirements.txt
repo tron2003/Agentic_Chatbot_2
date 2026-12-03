@@ -1,6 +1,6 @@
 # Runtime dependencies, pinned to the versions the test suite was run against.
 # Install:  pip install -r requirements.txt
-# Optional: pip install sentence-transformers   (only if rag.rerank: true)
+# Optional: pip install sentence-transformers   (only for rag.rerank_backend: cross-encoder)
 
 # API server
 fastapi==0.143.2
@@ -38,6 +38,9 @@ pandas==3.1.1          # spreadsheet calculations
 duckdb==2.0.1          # read-only SQL over spreadsheets
 fpdf2==2.9.0           # research report PDF export
 Markdown==3.11.4       # research report PDF export
+
+# Reranker that runs on the CPU (ONNX, no PyTorch); the model downloads once into workspace/models
+flashrank==0.2.10
 
 # Web search without a key (fallback when TAVILY_API_KEY is empty or Tavily fails)
 ddgs==9.16.1

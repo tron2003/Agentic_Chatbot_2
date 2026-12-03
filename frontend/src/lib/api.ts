@@ -16,6 +16,7 @@ import type {
   StoredMessage,
   StreamEvent,
   ToolSetting,
+  UploadJobsResponse,
   UploadResponse,
 } from './types';
 
@@ -88,7 +89,11 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
         ...((init.headers as Record<string, string>) ?? {}),
       }),
     });
-  } catch {
+  } catch (err) {
+    if (init.signal?.aborted) {
+      const reason = init.signal.reason;
+      throw new ApiError(reason instanceof Error ? reason.message : 'The request was cancelled.', 0, 'ABORTED');
+    }
     throw new ApiError("Can't reach the server. Is the backend running?", 0, 'NETWORK');
   }
   if (!res.ok) throw await toError(res);
@@ -120,6 +125,15 @@ export const api = {
     }),
   removeDocument: (id: string) => request<void>(`/api/documents/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   clearDocuments: () => request<{ deleted: number }>('/api/documents?confirm=true', { method: 'DELETE' }),
+  /** Send files to be indexed in the background; poll ``uploadJobs`` for progress. */
+  startUpload: (files: File[], projectId?: string | null, signal?: AbortSignal) => {
+    const form = new FormData();
+    files.forEach((f) => form.append('files', f, f.name));
+    if (projectId) form.append('project_id', projectId);
+    return request<UploadJobsResponse>('/api/documents/jobs', { method: 'POST', body: form, signal });
+  },
+  uploadJobs: (ids: string[]) =>
+    request<UploadJobsResponse>(`/api/documents/jobs?ids=${ids.map(encodeURIComponent).join(',')}`),
   /** Upload into the general library, or into a project when ``projectId`` is given. */
   upload: (files: File[], projectId?: string | null) => {
     const form = new FormData();

@@ -19,5 +19,6 @@ async def search_knowledge_base(query: str) -> tuple[str, list[dict]]:
         page = d.metadata.get("page")
         where = f"{name}, page {page}" if page else name
         blocks.append(f"[{i}] ({where})\n{d.page_content.strip()}")
-        sources.append({"kind": "doc", "title": name, "page": page, "snippet": d.page_content[:300]})
+        sources.append({"kind": "doc", "title": name, "page": page, "doc_id": d.metadata.get("doc_id"),
+                        "chunk": d.metadata.get("chunk"), "snippet": d.page_content[:300]})
     return "\n\n".join(blocks), sources

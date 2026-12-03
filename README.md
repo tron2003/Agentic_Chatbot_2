@@ -45,6 +45,9 @@ Answers stream token by token. While Reittiä works, it types out what it's doin
 ### Documents
 - Drag in files or folders: PDF, Word (`.docx`), Excel (`.xlsx`, `.xlsm`, `.xls`), CSV, Markdown, text, JSON and code. Remove documents one at a time; answers cite passages.
 - Oversized files are stopped before upload with the reason shown. In development, Reittiä starts Ollama for embeddings if it's installed but not running.
+- Files index in the background with progress on each file chip ("Indexing 48/120 passages · 41%"). Embedding calls have time limits, so a slow model ends in a clear error instead of an endless spinner, and the embedding model stays loaded between uploads (`OLLAMA_KEEP_ALIVE`).
+- Follow-up questions are rewritten into standalone search queries ("how long is it kept there?" → "how long are dead-letter messages kept"), and a small CPU reranker (FlashRank) picks the best passages from the candidates.
+- `python evals/run_eval.py` measures retrieval and answers: Hit@k/MRR with and without rewriting and reranking, plus an LLM judge for faithfulness and correctness, checked against your own labels ([evals/README.md](evals/README.md)).
 
 ### Models and search
 - **Model picker**: click the model name in the sidebar to choose a provider and model from live lists (OpenRouter with free models first, installed Ollama models, OpenAI, Anthropic, any OpenAI-compatible server). Models that can't call tools are marked. The choice applies on the next message, with an optional separate model for routing, titles and summaries.
@@ -212,12 +215,13 @@ tests/                         pytest suite (runs on the demo model, no keys, no
 
 ```bash
 pip install -r requirements-dev.txt
-pytest                         # 128 tests: SSE protocol, routes, routing, regenerate, RAG, memory, Deep research,
+pytest                         # 160 tests: SSE protocol, routes, routing, regenerate, RAG, memory, Deep research,
                                # spreadsheets and SQL safety, PDF export, model picker, web search, config reload,
                                # database fallback, auth, limits, integrations (incl. a live MCP client),
-                               # approvals (pause, approve, decline, drop, always allow) and the connections API
+                               # approvals (pause, approve, decline, drop, always allow), the connections API,
+                               # upload jobs and time limits, query rewriting, reranking and the eval harness
 ruff check src tests
-cd frontend && npm test && npm run build   # 44 UI tests, type check, production build
+cd frontend && npm test && npm run build   # 49 UI tests, type check, production build
 ```
 
 Tests never go online, start Ollama, or touch your saved model choice. CI (`.github/workflows/ci.yml`) runs all three plus a Docker build.

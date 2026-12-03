@@ -24,6 +24,7 @@ os.environ.update(
         "TAVILY_API_KEY": "",
         "WEB_SEARCH_PROVIDER": "off",  # never reach the internet from tests
         "OLLAMA_AUTOSTART": "false",   # never start processes from tests
+        "RAG_RERANK": "false",         # never download reranker models from tests (tests switch it on with a fake)
         "API_KEYS": "",
         "RATE_LIMIT_PER_MINUTE": "1000",
         "DEMO_TOKEN_DELAY": "0",
@@ -37,13 +38,16 @@ os.environ.update(
 def _fresh_state(tmp_path, monkeypatch):
     """Isolate settings caches, stores, vector store and rate limiter per test."""
     from agentic_chatbot.api.security import limiter
+    from agentic_chatbot.components.embedding_runtime import reset_warm_state
     from agentic_chatbot.components.llm_loader import reset_llm_cache
+    from agentic_chatbot.components.reranker import reset_reranker
     from agentic_chatbot.components.vector_store_loader import reset_vector_store
     from agentic_chatbot.core.db import reset_postgres_check
     from agentic_chatbot.core.settings import reset_caches
     from agentic_chatbot.integrations.config import reset_integrations
     from agentic_chatbot.mcp.mcp_manager import mcp_manager
     from agentic_chatbot.services import knowledge_base, long_term_memory, store
+    from agentic_chatbot.services.ingest_jobs import reset_ingest_jobs
 
     monkeypatch.setenv("WORKSPACE_DIR", str(tmp_path / "workspace"))
     # Never read or write the real model picker choice from tests.
@@ -55,6 +59,9 @@ def _fresh_state(tmp_path, monkeypatch):
     reset_vector_store()
     reset_postgres_check()
     limiter.reset()
+    reset_reranker()
+    reset_warm_state()
+    reset_ingest_jobs()
     mcp_manager.servers.clear()
     store.set_store(None)
     long_term_memory.set_memory_store(None)

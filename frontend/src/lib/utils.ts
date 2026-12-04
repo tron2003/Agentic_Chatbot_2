@@ -29,6 +29,7 @@ export function fromStored(m: StoredMessage): UIMessage {
     status: meta.stopped ? 'stopped' : meta.failed ? 'error' : 'done',
     elapsedMs: meta.elapsed_ms,
     model: meta.model,
+    servedModel: meta.served_model,
     pendingApproval: meta.pending_approval?.actions?.length ? meta.pending_approval.actions : undefined,
     approvals: meta.approvals?.length ? meta.approvals : undefined,
   };

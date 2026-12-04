@@ -98,7 +98,7 @@ export function MemoryPanel({ open, onClose }: { open: boolean; onClose: () => v
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="fixed inset-0 z-40 bg-black/30 backdrop-blur-[2px]"
+            className="fixed inset-0 z-40 bg-scrim"
             onClick={onClose}
           />
           <motion.aside
@@ -109,13 +109,13 @@ export function MemoryPanel({ open, onClose }: { open: boolean; onClose: () => v
             initial={{ x: '100%' }}
             animate={{ x: 0 }}
             exit={{ x: '100%' }}
-            transition={{ type: 'spring', stiffness: 380, damping: 38 }}
+            transition={{ duration: 0.45, ease: [0.2, 0.7, 0.2, 1] }}
             onKeyDown={(e) => e.key === 'Escape' && onClose()}
-            className="fixed inset-y-0 right-0 z-50 flex w-full max-w-[420px] flex-col border-l border-line bg-bg shadow-lift"
+            className="fixed inset-y-0 right-0 z-50 flex w-full max-w-[420px] flex-col border-l border-line sheet shadow-lift"
           >
             <div className="flex items-start justify-between gap-4 px-5 pb-2 pt-5">
               <div>
-                <h2 id="memory-title" className="flex items-center gap-2 text-[19px] font-[780] tracking-[-0.01em] text-ink">
+                <h2 id="memory-title" className="flex items-center gap-2 font-display text-[20px] font-semibold text-ink">
                   <Brain className="size-5 text-accent" /> Memory
                 </h2>
                 <p className="mt-1 text-[14px] leading-relaxed text-muted">
@@ -123,7 +123,7 @@ export function MemoryPanel({ open, onClose }: { open: boolean; onClose: () => v
                   preferences, and uses them in every chat.
                 </p>
               </div>
-              <button ref={closeRef} type="button" onClick={onClose} className="rounded-lg p-1.5 text-muted hover:bg-raised hover:text-ink" aria-label="Close memory">
+              <button ref={closeRef} type="button" onClick={onClose} className="rounded-lg p-1.5 text-muted hover:bg-ink/[0.05] hover:text-ink" aria-label="Close memory">
                 <X className="size-4" />
               </button>
             </div>

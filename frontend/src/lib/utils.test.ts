@@ -26,6 +26,11 @@ describe('fromStored', () => {
     expect(m.sources[0].url).toBe('https://example.com');
   });
 
+  it('keeps the model a router picked for the answer', () => {
+    const m = fromStored({ ...base, metadata: { model: 'openrouter/free', served_model: 'nvidia/nemotron-3.5-lightning:free' } });
+    expect(m).toMatchObject({ model: 'openrouter/free', servedModel: 'nvidia/nemotron-3.5-lightning:free' });
+  });
+
   it('keeps stopped and failed answers visible as such', () => {
     expect(fromStored({ ...base, metadata: { stopped: true } }).status).toBe('stopped');
     expect(fromStored({ ...base, metadata: { failed: true } }).status).toBe('error');

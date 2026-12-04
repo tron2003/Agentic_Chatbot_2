@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { motion, useReducedMotion } from 'motion/react';
 import { ArrowUpRight, Check, FileSpreadsheet, FileText, FolderOpen, Loader2, Pencil, Plus, Trash2, X } from 'lucide-react';
 import { Composer } from './Composer';
+import { RouteMark } from './ui/Marks';
 import { useChat } from '@/lib/chat-store';
 import { ROUTE_LABEL, type Route } from '@/lib/types';
 import { boardTime, cn, formatBytes } from '@/lib/utils';
@@ -44,13 +45,13 @@ function ProjectName({ id, name }: { id: string; name: string }) {
           }
         }}
         aria-label="Project name"
-        className="w-full min-w-0 rounded-lg border border-line-strong bg-raised px-2 text-[clamp(1.9rem,4vw,2.9rem)] font-[820] leading-tight tracking-[-0.03em] text-ink outline-none"
+        className="w-full min-w-0 rounded-lg border border-line-strong bg-raised px-2 font-display text-[clamp(1.9rem,3.8vw,2.7rem)] font-semibold leading-tight text-ink outline-none"
       />
     );
   }
   return (
     <button type="button" onClick={() => setEditing(true)} className="group flex min-w-0 items-center gap-3 text-left" title="Rename">
-      <h1 className="truncate text-[clamp(1.9rem,4vw,2.9rem)] font-[820] leading-tight tracking-[-0.03em] text-ink">{name}</h1>
+      <h1 className="truncate font-display text-[clamp(1.9rem,3.8vw,2.7rem)] font-semibold leading-tight text-ink">{name}</h1>
       <Pencil className="size-4 shrink-0 text-faint opacity-0 transition-opacity group-hover:opacity-100" />
     </button>
   );
@@ -78,7 +79,7 @@ function Instructions({ id, value }: { id: string; value: string }) {
   return (
     <section className="border-t border-line pt-3.5">
       <div className="mb-2 flex items-center justify-between">
-        <h2 className="text-[14px] font-semibold text-ink">Instructions</h2>
+        <h2 className="font-display text-[15.5px] font-semibold text-ink">Instructions</h2>
         {saved && (
           <span className="inline-flex items-center gap-1 text-[12.5px] text-route-agent">
             <Check className="size-3.5" /> Saved
@@ -91,14 +92,14 @@ function Instructions({ id, value }: { id: string; value: string }) {
         maxLength={8000}
         rows={5}
         placeholder="How should answers work in this project? For example: I'm writing my thesis on graph neural networks. Answer in British English and cite chapter numbers."
-        className="block w-full resize-y rounded-xl border border-line bg-raised/70 px-3 py-2.5 text-[14px] leading-relaxed text-ink outline-none placeholder:text-faint focus:border-line-strong"
+        className="block w-full resize-y rounded-xl border border-line bg-raised px-3.5 py-3 text-[14.5px] leading-[1.75] text-ink outline-none placeholder:text-faint focus:border-line-strong"
       />
       <div className="mt-2 flex items-center gap-2">
         <button
           type="button"
           onClick={() => void save()}
           disabled={!dirty || saving}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-ink px-3 py-1.5 text-[13px] font-semibold text-bg disabled:opacity-35"
+          className="inline-flex items-center gap-1.5 rounded-control bg-ink px-4 py-1.5 text-[13px] font-medium text-bg transition-opacity hover:opacity-85 disabled:opacity-30"
         >
           {saving && <Loader2 className="size-3.5 animate-spin" />}
           Save instructions
@@ -193,7 +194,7 @@ export function ProjectHome({ onOpenLibrary }: { onOpenLibrary: () => void }) {
 
       <div className="mt-10 grid gap-x-12 gap-y-10 lg:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)]">
         <motion.section {...enter(0.12)} aria-labelledby="project-chats">
-          <h2 id="project-chats" className="mb-1 text-[14px] font-semibold text-ink">
+          <h2 id="project-chats" className="mb-1.5 font-display text-[15.5px] font-semibold text-ink">
             Chats in this project
           </h2>
           {chats.length === 0 ? (
@@ -205,15 +206,15 @@ export function ProjectHome({ onOpenLibrary }: { onOpenLibrary: () => void }) {
               {chats.map((c, i) => {
                 const route = (c.last_route ?? null) as Route | null;
                 return (
-                  <li key={c.id} className="flap-in border-b border-line" style={{ animationDelay: `${80 + i * 60}ms` }}>
+                  <li key={c.id} className="settle-in border-b border-line" style={{ animationDelay: `${120 + i * 80}ms` }}>
                     <button
                       type="button"
                       onClick={() => void open(c.id)}
-                      className="group grid w-full grid-cols-[4.75rem_6px_minmax(0,1fr)_auto] items-center gap-x-3.5 py-3 text-left sm:grid-cols-[5.5rem_6px_minmax(0,1fr)_7.5rem_auto]"
+                      className="group grid w-full grid-cols-[4.75rem_22px_minmax(0,1fr)_auto] items-center gap-x-3.5 py-3.5 text-left sm:grid-cols-[5.5rem_22px_minmax(0,1fr)_7.5rem_auto]"
                     >
-                      <span className="text-[13px] tabular-nums text-muted">{boardTime(c.updated_at, now)}</span>
-                      <span className="h-7 w-[6px] rounded-full" style={{ background: route ? LINE[route] : 'var(--line-strong)' }} aria-hidden />
-                      <span className="truncate text-[15px] font-medium text-ink group-hover:underline group-hover:decoration-line-strong group-hover:underline-offset-4">
+                      <span className="text-[13px] tabular-nums text-faint">{boardTime(c.updated_at, now)}</span>
+                      {route ? <RouteMark route={route} /> : <span className="h-[3px] w-[22px] rounded-full bg-line-strong dark:h-4 dark:w-4" aria-hidden />}
+                      <span className="truncate text-[15px] text-ink group-hover:underline group-hover:decoration-line-strong group-hover:underline-offset-4">
                         {c.title}
                       </span>
                       <span className="hidden text-[12.5px] sm:block" style={{ color: route ? LINE[route] : 'var(--text-faint)' }}>
@@ -233,11 +234,11 @@ export function ProjectHome({ onOpenLibrary }: { onOpenLibrary: () => void }) {
 
           <section className="border-t border-line pt-3.5">
             <div className="mb-2 flex items-center justify-between">
-              <h2 className="text-[14px] font-semibold text-ink">Files</h2>
+              <h2 className="font-display text-[15.5px] font-semibold text-ink">Files</h2>
               <button
                 type="button"
                 onClick={onOpenLibrary}
-                className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[12.5px] text-muted hover:bg-raised hover:text-ink"
+                className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[12.5px] text-muted hover:bg-ink/[0.05] hover:text-ink"
               >
                 <Plus className="size-3.5" /> Add files
               </button>

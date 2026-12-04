@@ -28,7 +28,7 @@ Every node calls the model with a single system message, and the conversation wi
 1. `POST /api/chat/stream` validates the body, creates the conversation if needed, stores the user message and returns a `StreamingResponse`.
 2. `ChatTurn.events()` runs `ChatbotPipeline.stream()` in a task and forwards events through a queue, sending a heartbeat comment every 15 s so proxies don't drop the connection.
 3. For a new conversation, a title is generated in parallel from the first message.
-4. When the graph finishes, the assistant message is stored with metadata (route, steps, sources, elapsed time, model, request ID) and a `done` event is sent.
+4. When the graph finishes, the assistant message is stored with metadata (route, steps, sources, elapsed time, model, the model a router picked as `served_model`, request ID) and a `done` event is sent.
 5. If the client disconnects (Stop button), the graph task is cancelled and whatever was written so far is saved with `stopped: true`, in a detached task outside the request's cancel scope.
 
 ## Streaming protocol
@@ -41,7 +41,7 @@ Every node calls the model with a single system message, and the conversation wi
 | `route` | `route, label, reason` | Router decision |
 | `step` | `step: {id, kind, title, detail, status, tool?, result?}` | Timeline stop. Upsert by `id` (tools go `running` to `done`) |
 | `token` | `text` | Answer text as it's generated |
-| `draft_reset` | | Discard streamed text; it was agent planning |
+| `draft_reset` | | Discard streamed text; it was agent planning, or the identity guardrail corrected it (the corrected text follows as `token`) |
 | `sources` | `items: [{kind: web\|doc, title, url?, page?, snippet}]` | Sources so far (replace) |
 | `title` | `conversation_id, title` | Generated title for a new conversation |
 | `done` | `message` | The stored assistant message (authoritative final text) |
@@ -69,6 +69,7 @@ Table names are prefixed `chatbot_`, so they can't collide with the `chat_histor
 - Sliding-window rate limit per key or IP on chat and upload endpoints. It's in-process, so add a shared limiter at the proxy for strict global limits.
 - Upload names are sanitised (no path traversal), types are allow-listed, size is enforced while streaming to disk, and temp files are always removed.
 - `read_pdf` only reads inside `workspace/`. The calculator evaluates an AST allow-list, never `eval`.
+- Identity guardrail (`services/identity_guard.py`, `nodes/answer_guard.py`): every route's prompt says who the assistant is and which model writes its answers; every final answer is checked for first-person claims to be another assistant, model or maker, and the sentence is replaced with the facts. Questions like "what model are you?" are answered without streaming, so a wrong claim is never shown. Code, quotes, creative writing and names the user brought up are left alone.
 - Errors return a stable code, a user-safe message and the request ID. Internal messages (SQL, provider errors, stack traces) only go to logs.
 - Security headers on every response. The CORS allow-list comes from `ALLOWED_ORIGINS`.
 - The Docker image runs as a non-root user under `tini`.
@@ -99,5 +100,6 @@ React 19, Vite, Tailwind 4, Motion.
 
 - `lib/chat-store.tsx` holds app state and the streaming reducer. Tokens are batched per animation frame.
 - `lib/api.ts` is a typed client with an SSE parser over `fetch`, since `EventSource` can't POST. Aborting the fetch is how Stop works.
-- `hooks/parallax.tsx` turns pointer position and message-list scroll into springs. `Backdrop` uses three depth layers (station dots that wrap, transit lines, glows). In `RouteMap`, node positions are motion values and the branch paths are derived from them, so the graph bends with the pointer.
-- Reduced motion disables pointer parallax, the draw-in and the signals. Touch devices get scroll parallax only.
+- Theming: `index.css` defines every colour, radius and the heading font as CSS variables for two themes, Washi (day, `data-theme="light"`) and Tsukimi (night, `data-theme="dark"`), mapped into Tailwind with `@theme`. `hooks/useTheme.ts` resolves the user's choice (system, light or dark) to one of the two, always sets `data-theme`, and follows OS changes while on system; a small script in `index.html` does the same before first paint.
+- `components/ui/Marks.tsx` holds the brand marks that differ per theme (ensō or crescent logo, brush-stroke or crescent route mark, 承 seal or lantern on approvals, the night-only moonlight). Each renders both versions and CSS shows the right one (`dark:hidden` / `hidden dark:block`), so switching themes needs no re-render.
+- Motion stays slow and quiet: breathing dots and text for running steps, settle-in for list rows, tweens instead of springs for panels. Reduced motion turns all of it off.

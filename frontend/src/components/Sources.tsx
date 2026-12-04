@@ -12,18 +12,16 @@ export function Sources({ items }: { items: Source[] }) {
 
   return (
     <div className="mt-4">
-      <p className="mb-2 text-[12.5px] font-semibold text-muted">Sources</p>
+      <p className="mb-2 text-[12.5px] text-faint">Sources</p>
       <ul className="flex flex-wrap gap-2">
         {shown.map((s, i) => {
           const label = s.kind === 'doc' ? `${s.title}${s.page ? `, p. ${s.page}` : ''}` : s.title || hostname(s.url);
           const body = (
             <>
               {s.kind === 'doc' ? (
-                <span className="flex size-[18px] shrink-0 items-center justify-center rounded bg-sunk font-mono text-[10.5px] text-route-docs">
-                  {s.index ?? i + 1}
-                </span>
+                <span className="shrink-0 text-[12.5px] font-bold tabular-nums text-route-docs">{s.index ?? i + 1}</span>
               ) : (
-                <Globe className="size-3.5 shrink-0 text-route-agent" />
+                <Globe className="size-3.5 shrink-0 text-route-agent" strokeWidth={1.6} />
               )}
               <span className="min-w-0 truncate">{label}</span>
               {s.kind === 'web' && s.url ? <span className="shrink-0 text-faint">{hostname(s.url)}</span> : null}
@@ -38,12 +36,12 @@ export function Sources({ items }: { items: Source[] }) {
                   target="_blank"
                   rel="noopener noreferrer"
                   title={s.snippet ?? s.title}
-                  className="flex max-w-[22rem] items-center gap-2 rounded-lg border border-line bg-raised/70 px-2.5 py-1.5 text-[13px] text-ink transition-colors hover:border-line-strong"
+                  className="flex max-w-[22rem] items-center gap-2 rounded-control border border-line bg-raised px-3 py-1.5 text-[13px] text-ink transition-colors duration-300 hover:border-line-strong"
                 >
                   {body}
                 </a>
               ) : (
-                <span title={s.snippet ?? s.title} className="flex max-w-[22rem] items-center gap-2 rounded-lg border border-line bg-raised/70 px-2.5 py-1.5 text-[13px] text-ink">
+                <span title={s.snippet ?? s.title} className="flex max-w-[22rem] items-center gap-2 rounded-control border border-line bg-raised px-3 py-1.5 text-[13px] text-ink">
                   {body}
                 </span>
               )}
@@ -55,7 +53,7 @@ export function Sources({ items }: { items: Source[] }) {
             <button
               type="button"
               onClick={() => setAll((a) => !a)}
-              className="rounded-lg px-2.5 py-1.5 text-[13px] text-muted hover:text-ink"
+              className="rounded-control px-2.5 py-1.5 text-[13px] text-muted transition-colors hover:text-ink"
             >
               {all ? 'Show fewer' : `Show ${items.length - LIMIT} more`}
             </button>

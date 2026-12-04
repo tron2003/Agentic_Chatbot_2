@@ -94,6 +94,13 @@ def _model_name(provider: str, role: Role) -> str:
     return default_model(provider, role)
 
 
+def active_model(role: Role = "main") -> tuple[str, str]:
+    """(provider, model name) in use for this role, without creating the client."""
+    sync_config()
+    provider = _provider_name(role)
+    return provider, _model_name(provider, role) or provider
+
+
 def sync_config() -> None:
     """Pick up edits to .env / config.yaml without restarting the server."""
     if reload_if_changed():

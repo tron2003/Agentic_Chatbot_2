@@ -11,11 +11,12 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@fontsource-variable/overpass": "^5.3.0",
-    "@fontsource/overpass-mono": "^5.3.0",
+    "@fontsource/shippori-mincho": "^5.3.0",
+    "@fontsource/shippori-mincho-b1": "^5.3.0",
+    "@fontsource/zen-kaku-gothic-new": "^5.3.1",
     "clsx": "^2.1.1",
     "highlight.js": "^11.12.0",
-    "katex": "^0.16.47",
+    "katex": "^0.19.1",
     "lucide-react": "^1.57.0",
     "motion": "^14.3.0",
     "react": "^19.3.1",
@@ -37,5 +38,8 @@
     "typescript": "~5.9.3",
     "vite": "^8.3.4",
     "vitest": "^5.0.5"
+  },
+  "overrides": {
+    "katex": "$katex"
   }
 }

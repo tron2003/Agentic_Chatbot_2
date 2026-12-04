@@ -1,5 +1,36 @@
 # Changelog
 
+## Unreleased: identity guardrail (2026-12-04)
+
+### Fixed: free models introduced themselves as someone else
+- Asked "what llm model are you?", an answer from `openrouter/free` said "I'm Particle-1, a large language model created and trained by Particle AI." No prompt told the model who it was, so it used the identity it was trained with, and `openrouter/free` picks a different free model for every message.
+- `services/identity_guard.py`:
+  - **Prompt:** the system prompt of every route (chat, documents, tool agent) gets an "About you" section: the assistant's name (`APP_NAME`), the model writing its answers in plain words (for `openrouter/free`: OpenRouter's Free Models Router, which picks a free model at random for each message), and what to say when asked. Optional `ASSISTANT_MADE_BY` answers "who made you?".
+  - **Check:** every final answer (chat, documents, tool agent, Deep research) is checked for first-person claims to be another assistant or model ("I'm Particle-1, a language model…", "I am ChatGPT", "My name is Aria"), or to be made by a company that isn't behind the model in use ("I was trained by Particle AI"). That sentence is replaced with the facts and the rest of the answer is kept. "As an AI developed by X," becomes "As Reittiä,". True statements stay ("trained by OpenAI" from gpt-oss, "developed by Anthropic" from Claude).
+  - **Left alone:** text in code, quotes and block quotes; stories, poems and role-play the user asked for; names the user brought up themselves ("pretend you're Claude"). The exception is when the user is asking about the assistant itself.
+- Questions about the assistant ("what model are you?", "who made you", "are you ChatGPT?") are answered without streaming, so a wrong claim never appears, even briefly. Other answers stream as before. If the check corrects one, the streamed text is replaced (`draft_reset`, then the corrected text).
+- The corrected text is what's saved and what later turns see, so a wrong name doesn't carry into the rest of the chat.
+- With a router model (`openrouter/free`, `openrouter/auto`), the model that wrote each answer is saved as `served_model`, and the UI shows "10 s with nvidia/nemotron-3.5-lightning:free via openrouter/free".
+
+### Tests
+- `tests/test_identity_guard.py` (38): question detection, replacement, what's left alone, the prompt section in every route, and end to end with a streaming model that calls itself Particle-1 (never shown for an identity question; replaced at the end otherwise). pytest 214 passed, vitest 50 passed.
+
+## Unreleased: calm Japanese UI (2026-12-04)
+
+### Changed: new look with a day theme (Washi) and a night theme (Tsukimi)
+- Day is **Washi**: warm paper (`#f4efe4`) with a faint fibre texture, sumi ink text, a vermilion accent (`#b5432f`), pill-shaped controls, an ensō logo and brush-stroke route marks. Approval cards carry a red 承 ("approve") seal.
+- Night is **Tsukimi**: deep indigo (`#111724`), cream text, a lantern-amber accent (`#e0a458`), soft moonlight in the corner, a faint wave pattern behind the sidebar, crescent route marks and a lantern on approval cards that glows slowly.
+- The theme button cycles follows-your-system → day → night. "System" now tracks the OS setting live, and the page paints in the right theme before React loads, so there's no flash. The saved choice keeps its old key (`junction.theme`).
+- Route colours per theme: Chat ai-iro blue, Documents kincha gold, Deep research matcha green by day; softer moonlit versions by night.
+- Fonts are self-hosted with @fontsource: Zen Kaku Gothic New for text (with Japanese glyphs), Shippori Mincho for day headings and Shippori Mincho B1 for night headings (Latin only; Japanese heading glyphs fall back to the text font). Overpass and Overpass Mono are removed; code uses the system monospace font. The production build is 14 MB, most of it font slices the browser downloads only when a page needs them.
+- Calmer motion: the parallax backdrop, glass panels, shimmer text, hazard stripes and pulsing signals are gone. Running steps breathe slowly, panels fade and slide on a gentle curve instead of springs, and live activity types a little slower. Reduced-motion settings still turn all of it off.
+- Layout: a 272 px sidebar, a transparent top bar with "Project ／ Chat title", answers headed by their route mark, label and reason (no vertical line), a 17 px reading size with a 1.85 line height, and a footer reminding that answers can be wrong.
+- Every feature works as before: chats, projects, the library and uploads, memory, connections, model picker, approvals, deep research, sources, export to PDF, typing speed, keyboard shortcuts and the phone layout.
+- Removed `components/Backdrop.tsx` and `hooks/parallax.tsx`; added `components/ui/Marks.tsx` (logo, route mark, approval sign, night sky).
+
+### Tests
+- `tsc --noEmit` clean, vitest 49 passed, `vite build` OK. No backend changes.
+
 ## Unreleased: Phase 0 (2026-12-03)
 
 ### Fixed: questions about names in your documents went to chat

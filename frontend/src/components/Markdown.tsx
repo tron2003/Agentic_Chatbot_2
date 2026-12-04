@@ -28,20 +28,20 @@ function CodeBlock({ children, language }: { children: ReactNode; language?: str
     }
   };
   return (
-    <div className="group/code relative overflow-hidden rounded-xl border border-line bg-sunk">
-      <div className="flex items-center justify-between border-b border-line px-3.5 py-1.5 text-[12px] text-faint">
+    <div className="group/code relative overflow-hidden rounded-2xl border border-line bg-code">
+      <div className="flex items-center justify-between border-b border-line/80 px-4 py-1.5 text-[12px] text-faint">
         <span className="font-mono">{language || 'text'}</span>
         <button
           type="button"
           onClick={copy}
-          className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-0.5 text-muted hover:bg-raised hover:text-ink"
+          className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-0.5 text-muted transition-colors hover:text-ink"
           aria-label={copied ? 'Copied' : 'Copy code'}
         >
           {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
           {copied ? 'Copied' : 'Copy'}
         </button>
       </div>
-      <pre className="scroll-quiet overflow-x-auto px-4 py-3 font-mono text-[13px] leading-[1.6]">{children}</pre>
+      <pre className="scroll-quiet overflow-x-auto px-4 py-3.5 font-mono text-[13.5px] leading-[1.65]">{children}</pre>
     </div>
   );
 }

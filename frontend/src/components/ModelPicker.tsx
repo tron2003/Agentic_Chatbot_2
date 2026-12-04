@@ -140,7 +140,7 @@ export function ModelPicker() {
       {open && (
         <div className="fixed inset-0 z-[65] flex items-end justify-center p-0 sm:items-center sm:p-4">
           <motion.div
-            className="absolute inset-0 bg-black/40 backdrop-blur-[2px]"
+            className="absolute inset-0 bg-scrim"
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
@@ -154,13 +154,13 @@ export function ModelPicker() {
             initial={{ opacity: 0, y: 16, scale: 0.98 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 10, scale: 0.98 }}
-            transition={{ type: 'spring', stiffness: 420, damping: 34 }}
-            className="relative flex max-h-[92vh] w-full max-w-[680px] flex-col rounded-t-2xl border border-line bg-bg shadow-lift sm:max-h-[86vh] sm:rounded-2xl"
+            transition={{ duration: 0.45, ease: [0.2, 0.7, 0.2, 1] }}
+            className="relative flex max-h-[92vh] w-full max-w-[680px] flex-col rounded-t-2xl border border-line sheet shadow-lift sm:max-h-[86vh] sm:rounded-2xl"
           >
             <header className="flex items-start gap-3 px-5 pb-3 pt-5">
               <Cpu className="mt-1 size-5 shrink-0 text-route-chat" />
               <div className="min-w-0 flex-1">
-                <h2 id="model-picker-title" className="text-[19px] font-[780] tracking-[-0.01em] text-ink">
+                <h2 id="model-picker-title" className="font-display text-[20px] font-semibold text-ink">
                   Choose a model
                 </h2>
                 <p className="mt-1 text-[13.5px] leading-relaxed text-muted">
@@ -172,13 +172,13 @@ export function ModelPicker() {
                 type="button"
                 onClick={() => void load(true)}
                 disabled={loading}
-                className="rounded-lg p-2 text-muted transition hover:bg-raised hover:text-ink disabled:opacity-50"
+                className="rounded-lg p-2 text-muted transition hover:bg-ink/[0.05] hover:text-ink disabled:opacity-50"
                 aria-label="Reload model lists"
                 title="Reload model lists"
               >
                 <RefreshCw className={cn('size-4', loading && 'animate-spin')} />
               </button>
-              <button type="button" onClick={close} className="rounded-lg p-2 text-muted transition hover:bg-raised hover:text-ink" aria-label="Close">
+              <button type="button" onClick={close} className="rounded-lg p-2 text-muted transition hover:bg-ink/[0.05] hover:text-ink" aria-label="Close">
                 <X className="size-4" />
               </button>
             </header>
@@ -390,7 +390,7 @@ export function ModelPicker() {
                   type="button"
                   onClick={() => void reset()}
                   disabled={saving}
-                  className="min-h-[40px] rounded-xl px-3 text-[14px] text-muted transition hover:bg-raised hover:text-ink disabled:opacity-50"
+                  className="min-h-[40px] rounded-xl px-3 text-[14px] text-muted transition hover:bg-ink/[0.05] hover:text-ink disabled:opacity-50"
                 >
                   Reset to .env
                 </button>

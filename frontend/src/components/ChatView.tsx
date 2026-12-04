@@ -2,7 +2,6 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowDown, Loader2 } from 'lucide-react';
 import { Composer } from './Composer';
 import { Message } from './Message';
-import { useScrollParallax } from '@/hooks/parallax';
 import { useChat, useMessages } from '@/lib/chat-store';
 
 export function ChatView() {
@@ -11,9 +10,6 @@ export function ChatView() {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [pinned, setPinned] = useState(true);
   const [announce, setAnnounce] = useState('');
-  // While the list follows a streaming answer, the background holds still:
-  // moving it every frame forced every frosted-glass panel to re-blur.
-  useScrollParallax(scrollRef, streaming && pinned);
 
   // Follow the answer while it streams, unless the reader scrolled up.
   useLayoutEffect(() => {
@@ -44,15 +40,15 @@ export function ChatView() {
       <div
         ref={scrollRef}
         onScroll={onScroll}
-        className="scroll-quiet relative min-h-0 flex-1 overflow-y-auto [mask-image:linear-gradient(to_bottom,transparent_0,transparent_40px,black_96px)]"
+        className="scroll-quiet relative min-h-0 flex-1 overflow-y-auto [mask-image:linear-gradient(to_bottom,transparent_0,transparent_64px,black_110px)]"
       >
-        <div className="mx-auto w-full max-w-[760px] px-4 pb-10 pt-24 sm:px-6">
+        <div className="mx-auto w-full max-w-[760px] px-5 pb-12 pt-28 sm:px-6">
           {loadingConversation && !messages.length ? (
             <div className="flex items-center gap-2 py-16 text-muted">
-              <Loader2 className="size-4 animate-spin" /> Opening the conversation
+              <Loader2 className="size-4 animate-spin [animation-duration:1.6s]" strokeWidth={1.6} /> Opening the conversation
             </div>
           ) : (
-            <div className="space-y-9">
+            <div className="space-y-10">
               {messages.map((m, i) => (
                 <Message key={m.id} message={m} isLast={i === messages.length - 1} onRegenerate={regenerate} busy={streaming} />
               ))}
@@ -61,7 +57,7 @@ export function ChatView() {
         </div>
       </div>
 
-      <div className="relative mx-auto w-full max-w-[760px] shrink-0 px-4 pb-4 sm:px-6">
+      <div className="relative mx-auto w-full max-w-[760px] shrink-0 px-5 pb-5 sm:px-6">
         {!pinned && (
           <button
             type="button"
@@ -69,14 +65,14 @@ export function ChatView() {
               setPinned(true);
               scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' });
             }}
-            className="glass absolute -top-12 left-1/2 inline-flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-line px-3 py-1.5 text-[13px] text-ink shadow-lift transition hover:border-line-strong active:scale-[0.97]"
+            className="absolute -top-12 left-1/2 inline-flex -translate-x-1/2 items-center gap-1.5 rounded-control border border-line bg-raised px-3.5 py-1.5 text-[13px] text-ink shadow-lift transition-colors duration-300 hover:border-line-strong"
           >
             <ArrowDown className="size-3.5" /> Latest
           </button>
         )}
         <div>
           <Composer placeholder="Ask a follow-up" />
-          <p className="mt-2 text-center text-[12px] text-faint">Answers can be wrong. Check sources for anything important.</p>
+          <p className="mt-2.5 text-center text-[12px] text-faint">Answers can be wrong. Check the sources for anything important.</p>
         </div>
       </div>
       <div className="sr-only" aria-live="polite">

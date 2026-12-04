@@ -37,13 +37,14 @@ from agentic_chatbot.core.settings import config_section, get_settings
 from agentic_chatbot.entity.chat_state import Chatbot
 from agentic_chatbot.integrations.registry import tool_titles
 from agentic_chatbot.logging.logging_utils import ExecutionTimer
+from agentic_chatbot.nodes.answer_guard import finish_answer
 from agentic_chatbot.nodes.events import emit, step
 from agentic_chatbot.prompts.agent_prompt import FINALIZE_INSTRUCTION, build_agent_prompt
 from agentic_chatbot.services import connections
 from agentic_chatbot.services.knowledge_base import get_knowledge_base
 from agentic_chatbot.services.tool_policy import decide, server_of, tool_key
 from agentic_chatbot.tools.mcp_tools import get_agent_tools
-from agentic_chatbot.utils.message_builder import context_window, message_text, strip_think
+from agentic_chatbot.utils.message_builder import context_window, latest_user_text, message_text, strip_think
 
 logger = logging.getLogger(__name__)
 
@@ -258,9 +259,12 @@ async def agent_node(state: Chatbot, config: RunnableConfig) -> dict:
             history.extend(sorted(results, key=lambda m: order.get(m.tool_call_id, 0)))
 
         answer = strip_think(message_text(final.content)) if final else ""
-        if not answer:
+        meta: dict[str, Any] = {}
+        if answer:
+            answer, meta = finish_answer(answer, final, latest_user_text(state.messages), route="agent")
+        else:
             answer = "I couldn't put together an answer from the tool results. Try rephrasing the question."
-        return {"messages": [AIMessage(content=answer)], **CLEARED}
+        return {"messages": [AIMessage(content=answer, response_metadata=meta)], **CLEARED}
 
 
 def _pending_calls(state: Chatbot) -> list[dict[str, Any]]:

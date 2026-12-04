@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Brain, Cable, Check, ChevronsUpDown, Folder, FolderOpen, FolderPlus, Library, Monitor, Moon, Pencil, Plus, Search, Sun, Trash2, X } from 'lucide-react';
-import type { ThemeChoice } from '@/hooks/useTheme';
+import { Brain, Cable, Check, ChevronsUpDown, FolderOpen, FolderPlus, Library, Monitor, Moon, Pencil, Plus, Search, Sun, Trash2, X } from 'lucide-react';
+import { Logo } from './ui/Marks';
+import { THEME_LABEL, type ThemeChoice } from '@/hooks/useTheme';
 import { useChat } from '@/lib/chat-store';
 import type { Conversation, Integration } from '@/lib/types';
 import { TYPING_SPEEDS } from '@/lib/typing';
@@ -34,7 +35,7 @@ function Row({ c, active, onOpen }: { c: Conversation; active: boolean; onOpen: 
 
   if (editing) {
     return (
-      <div className="flex items-center gap-1 rounded-lg bg-raised px-2 py-1">
+      <div className="flex items-center gap-1 rounded-[10px] bg-raised px-2 py-1">
         <input
           ref={inputRef}
           value={title}
@@ -59,12 +60,12 @@ function Row({ c, active, onOpen }: { c: Conversation; active: boolean; onOpen: 
   }
 
   return (
-    <div className={cn('group relative flex items-center rounded-lg', active ? 'bg-raised shadow-lift' : 'hover:bg-raised/60')}>
+    <div className={cn('group relative flex items-center rounded-[10px] transition-colors duration-300', active ? 'bg-raised ring-1 ring-line dark:ring-0' : 'hover:bg-ink/[0.04]')}>
       <button
         type="button"
         onClick={onOpen}
         aria-current={active ? 'page' : undefined}
-        className="min-w-0 flex-1 truncate px-3 py-2 text-left text-[14px] text-ink"
+        className="min-w-0 flex-1 truncate px-3 py-2 text-left text-[14.5px] text-ink"
         title={c.title}
       >
         {c.title}
@@ -113,11 +114,11 @@ function Connections() {
   return (
     <section className="px-3 pb-1 pt-1" aria-label="Connections">
       <div className="flex items-center justify-between pb-1">
-        <h2 className="text-[12.5px] font-semibold text-faint">Connections</h2>
+        <h2 className="text-[12.5px] text-faint">Connections</h2>
         <button
           type="button"
           onClick={() => setConnectionsOpen(true)}
-          className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[12px] text-muted hover:bg-raised hover:text-ink"
+          className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[12px] text-muted hover:bg-ink/[0.05] hover:text-ink"
         >
           <Cable className="size-3.5" /> Manage
         </button>
@@ -174,11 +175,11 @@ function Projects({ onNavigate }: { onNavigate: () => void }) {
   return (
     <section className="mb-2" aria-label="Projects">
       <div className="flex items-center justify-between px-3 pb-1 pt-2">
-        <h2 className="text-[12.5px] font-semibold text-faint">Projects</h2>
+        <h2 className="text-[12.5px] text-faint">Projects</h2>
         <button
           type="button"
           onClick={() => setAdding(true)}
-          className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[12px] text-muted hover:bg-raised hover:text-ink"
+          className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[12px] text-muted hover:bg-ink/[0.05] hover:text-ink"
         >
           <FolderPlus className="size-3.5" /> New
         </button>
@@ -189,7 +190,7 @@ function Projects({ onNavigate }: { onNavigate: () => void }) {
             e.preventDefault();
             void create();
           }}
-          className="mb-1 flex items-center gap-1 rounded-lg bg-raised px-2 py-1"
+          className="mb-1 flex items-center gap-1 rounded-[10px] bg-raised px-2 py-1"
         >
           <FolderOpen className="size-4 shrink-0 text-route-docs" />
           <input
@@ -216,7 +217,6 @@ function Projects({ onNavigate }: { onNavigate: () => void }) {
         <ul className="space-y-0.5">
           {projects.map((p) => {
             const active = p.id === activeProjectId;
-            const Icon = active ? FolderOpen : Folder;
             return (
               <li key={p.id}>
                 <button
@@ -227,11 +227,11 @@ function Projects({ onNavigate }: { onNavigate: () => void }) {
                   }}
                   aria-current={active ? 'page' : undefined}
                   className={cn(
-                    'flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[14px] text-ink',
-                    active ? 'bg-raised shadow-lift' : 'hover:bg-raised/60',
+                    'flex w-full items-center gap-2.5 rounded-[10px] px-3 py-2 text-left text-[14.5px] text-ink transition-colors duration-300',
+                    active ? 'bg-raised ring-1 ring-line dark:ring-0' : 'hover:bg-ink/[0.04]',
                   )}
                 >
-                  <Icon className="size-4 shrink-0 text-route-docs" />
+                  <span className="size-1.5 shrink-0 rounded-[2px] bg-route-docs" aria-hidden />
                   <span className="min-w-0 flex-1 truncate">{p.name}</span>
                   <span className="shrink-0 text-[12px] text-faint">{p.chat_count || ''}</span>
                 </button>
@@ -248,10 +248,10 @@ function TypingSpeedControl() {
   const { typingSpeed, setTypingSpeed } = useChat();
   return (
     <section className="px-3 pb-1 pt-1">
-      <h2 id="typing-speed-label" className="pb-1 text-[12.5px] font-semibold text-faint">
+      <h2 id="typing-speed-label" className="pb-1 text-[12.5px] text-faint">
         Typing speed
       </h2>
-      <div role="group" aria-labelledby="typing-speed-label" className="flex rounded-lg border border-line bg-bg/40 p-0.5">
+      <div role="group" aria-labelledby="typing-speed-label" className="flex rounded-control bg-ink/[0.05] p-0.5">
         {TYPING_SPEEDS.map((s) => (
           <button
             key={s.id}
@@ -260,8 +260,8 @@ function TypingSpeedControl() {
             aria-pressed={typingSpeed === s.id}
             title={s.id === 'instant' ? 'Show answers as fast as they arrive' : `About ${s.cps} characters per second`}
             className={cn(
-              'flex-1 rounded-md py-1 text-[12.5px]',
-              typingSpeed === s.id ? 'bg-raised font-semibold text-ink shadow-lift' : 'text-muted hover:text-ink',
+              'flex-1 rounded-control py-1 text-[12.5px] transition-colors duration-300',
+              typingSpeed === s.id ? 'bg-raised font-medium text-ink' : 'text-muted hover:text-ink',
             )}
           >
             {s.label}
@@ -309,45 +309,47 @@ export function Sidebar({
   }, [conversations, query]);
 
   const ThemeIcon = theme === 'dark' ? Moon : theme === 'light' ? Sun : Monitor;
-  const themeLabel = theme === 'system' ? 'Theme: system' : theme === 'dark' ? 'Theme: dark' : 'Theme: light';
+  const themeLabel = `${THEME_LABEL[theme]}. Click to change.`;
 
   return (
     <>
       <div
-        className={cn('fixed inset-0 z-30 bg-black/30 backdrop-blur-[2px] transition-opacity lg:hidden', open ? 'opacity-100' : 'pointer-events-none opacity-0')}
+        className={cn('fixed inset-0 z-30 bg-scrim transition-opacity duration-500 lg:hidden', open ? 'opacity-100' : 'pointer-events-none opacity-0')}
         onClick={onClose}
         aria-hidden
       />
       <aside
         className={cn(
-          'glass fixed inset-y-0 left-0 z-40 flex w-[284px] flex-col border-r border-line transition-transform duration-300 ease-out',
+          'fixed inset-y-0 left-0 z-40 flex w-[272px] flex-col overflow-hidden border-r border-line bg-sunk transition-transform duration-500 ease-out',
           open ? 'translate-x-0' : '-translate-x-full',
         )}
         aria-label="Conversations"
       >
-        <div className="flex items-center justify-between px-4 pb-3 pt-4">
-          <a href="#" onClick={(e) => { e.preventDefault(); newChat(); onClose(); }} className="flex items-center gap-2.5 rounded-lg">
-            <img src="/favicon.svg" alt="" className="size-7" />
-            <span className="text-[17px] font-[780] tracking-[-0.01em] text-ink">{meta?.app_name ?? APP_NAME_FALLBACK}</span>
+        {/* night: faint waves (seigaiha) at the foot of the sidebar */}
+        <div aria-hidden className="waves pointer-events-none absolute inset-x-0 bottom-0 hidden h-56 dark:block" />
+        <div className="relative flex items-center justify-between px-5 pb-4 pt-6">
+          <a href="#" onClick={(e) => { e.preventDefault(); newChat(); onClose(); }} className="flex items-center gap-3 rounded-lg text-ink">
+            <Logo className="size-8" />
+            <span className="font-display text-[23px] font-semibold tracking-[0.02em] text-ink">{meta?.app_name ?? APP_NAME_FALLBACK}</span>
           </a>
-          <button type="button" onClick={onClose} className="rounded-lg p-1.5 text-muted hover:bg-raised hover:text-ink" aria-label="Close sidebar">
+          <button type="button" onClick={onClose} className="rounded-lg p-1.5 text-muted hover:bg-ink/[0.05] hover:text-ink" aria-label="Close sidebar">
             <X className="size-4" />
           </button>
         </div>
 
-        <div className="space-y-2 px-3">
+        <div className="relative space-y-2.5 px-4">
           <button
             type="button"
             onClick={() => {
               newChat();
               if (window.innerWidth < 1024) onClose();
             }}
-            className="flex w-full items-center gap-2 rounded-xl border border-line bg-raised px-3 py-2.5 text-[14px] font-semibold text-ink shadow-lift hover:border-line-strong"
+            className="flex h-11 w-full items-center gap-2.5 rounded-control border border-ink/80 px-4 text-[14.5px] text-ink transition-colors duration-300 hover:bg-ink/[0.04] dark:border-line-strong dark:bg-raised dark:hover:bg-raised/70"
           >
-            <Plus className="size-4" /> New chat
-            <span className="kbd ml-auto hidden lg:inline">Ctrl K</span>
+            <Plus className="size-4" strokeWidth={1.6} /> New chat
+            <span className="ml-auto hidden text-[12px] text-faint lg:inline">Ctrl K</span>
           </button>
-          <label className="flex items-center gap-2 rounded-xl border border-line bg-bg/40 px-3 py-2 focus-within:border-line-strong">
+          <label className="flex h-10 items-center gap-2 rounded-control bg-ink/[0.05] px-4 focus-within:ring-1 focus-within:ring-line-strong">
             <Search className="size-4 text-faint" />
             <span className="sr-only">Search conversations</span>
             <input
@@ -364,7 +366,7 @@ export function Sidebar({
           </label>
         </div>
 
-        <nav className="scroll-quiet mt-3 min-h-0 flex-1 overflow-y-auto px-3 pb-3">
+        <nav className="scroll-quiet relative mt-5 min-h-0 flex-1 overflow-y-auto px-3 pb-3">
           {!query && <Projects onNavigate={() => window.innerWidth < 1024 && onClose()} />}
           {!conversationsLoaded ? null : groups.length === 0 ? (
             <p className="px-3 py-6 text-[13.5px] leading-relaxed text-muted">
@@ -373,7 +375,7 @@ export function Sidebar({
           ) : (
             groups.map(([group, items]) => (
               <section key={group} className="mb-3">
-                <h2 className="px-3 pb-1 pt-2 text-[12.5px] font-semibold text-faint">{group}</h2>
+                <h2 className="px-3 pb-1 pt-2 text-[12.5px] text-faint">{group}</h2>
                 <ul className="space-y-0.5">
                   {items.map((c) => (
                     <li key={c.id}>
@@ -393,16 +395,16 @@ export function Sidebar({
           )}
         </nav>
 
-        <div className="space-y-1 border-t border-line p-3">
-          <button type="button" onClick={onOpenLibrary} className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-[14px] text-ink hover:bg-raised">
-            <Library className="size-4 text-route-docs" />
+        <div className="relative space-y-1 border-t border-line p-3">
+          <button type="button" onClick={onOpenLibrary} className="flex w-full items-center gap-2.5 rounded-[10px] px-3 py-2 text-[14px] text-ink transition-colors duration-300 hover:bg-ink/[0.04]">
+            <Library className="size-4 text-route-docs" strokeWidth={1.6} />
             Document library
             <span className="ml-auto text-[12.5px] text-faint">{documents.length || ''}</span>
           </button>
           <button
             type="button"
             onClick={onOpenMemory}
-            className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-[14px] text-ink hover:bg-raised"
+            className="flex w-full items-center gap-2.5 rounded-[10px] px-3 py-2 text-[14px] text-ink transition-colors duration-300 hover:bg-ink/[0.04]"
             title={
               meta?.memory?.long_term === 'postgres'
                 ? 'What the assistant remembers about you, saved in PostgreSQL'
@@ -411,7 +413,7 @@ export function Sidebar({
                   : 'What the assistant remembers about you (kept in server memory until PostgreSQL is reachable)'
             }
           >
-            <Brain className="size-4 text-accent" />
+            <Brain className="size-4 text-accent" strokeWidth={1.6} />
             Memory
             {meta?.memory?.long_term && meta.memory.long_term !== 'off' && (
               <span className="ml-auto text-[12px] text-faint">{meta.memory.long_term === 'postgres' ? 'Postgres' : 'in memory'}</span>
@@ -419,12 +421,12 @@ export function Sidebar({
           </button>
           <Connections />
           <TypingSpeedControl />
-          <div className="flex items-center gap-1 px-1.5 py-0.5">
+          <div className="mt-1 flex items-center gap-1 rounded-[12px] bg-ink/[0.05] px-1.5 py-0.5">
             <button
               type="button"
               onClick={() => setModelPickerOpen(true)}
               disabled={serverDown || !meta}
-              className="group/model flex min-h-[36px] min-w-0 flex-1 items-center gap-2 rounded-lg px-1.5 text-left transition hover:bg-raised disabled:cursor-default disabled:hover:bg-transparent"
+              className="group/model flex min-h-[38px] min-w-0 flex-1 items-center gap-2 rounded-lg px-1.5 text-left transition-colors duration-300 disabled:cursor-default"
               title={meta?.llm_error ?? (meta ? `${meta.model.provider}: ${meta.model.model}. Click to change.` : undefined)}
               aria-label={meta?.llm_ready ? `Model: ${meta.model.model}. Change model` : 'Choose a model'}
             >
@@ -437,8 +439,8 @@ export function Sidebar({
               </span>
               {meta && !serverDown && <ChevronsUpDown className="size-3.5 shrink-0 text-faint group-hover/model:text-ink" />}
             </button>
-            <button type="button" onClick={onCycleTheme} className="rounded-md p-1.5 text-muted hover:bg-raised hover:text-ink" aria-label={themeLabel} title={themeLabel}>
-              <ThemeIcon className="size-4" />
+            <button type="button" onClick={onCycleTheme} className="rounded-md p-1.5 text-muted transition-colors duration-300 hover:text-ink" aria-label={themeLabel} title={themeLabel}>
+              <ThemeIcon className="size-4" strokeWidth={1.6} />
             </button>
           </div>
         </div>

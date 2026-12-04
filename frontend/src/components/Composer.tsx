@@ -154,18 +154,18 @@ export const Composer = memo(
           void addFiles(Array.from(e.dataTransfer.files));
         }}
         className={cn(
-          'glass relative rounded-[22px] border border-line shadow-lift transition-[border-color,box-shadow] duration-200 focus-within:border-line-strong',
-          dragging && 'border-accent ring-4 ring-accent/15',
+          'relative rounded-[22px] border border-line-strong/70 bg-raised shadow-lift transition-[border-color,box-shadow] duration-500 focus-within:border-line-strong dark:border-line-strong',
+          dragging && 'border-accent ring-4 ring-accent/10',
         )}
       >
         {dragging && (
-          <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center gap-2 rounded-[22px] bg-raised/85 text-[14px] font-semibold text-accent">
+          <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center gap-2 rounded-[22px] bg-raised/90 text-[14.5px] font-medium text-accent">
             <Upload className="size-4" /> Drop files to add them to your library
           </div>
         )}
 
         {files.length > 0 && (
-          <ul className="flex flex-wrap gap-1.5 px-3 pt-3" aria-label="Attached files">
+          <ul className="flex flex-wrap gap-2 px-4 pt-3.5" aria-label="Attached files">
             {files.map((f) => (
               <li
                 key={f.key}
@@ -177,18 +177,18 @@ export const Composer = memo(
                       : 'Added to your library'
                 }
                 className={cn(
-                  'animate-chip-in relative inline-flex max-w-[16rem] items-center gap-1.5 overflow-hidden rounded-lg border px-2 py-1 text-[12.5px] transition-colors',
-                  f.status === 'error' && 'border-danger/50 bg-danger/10 text-danger',
-                  f.status === 'uploading' && 'border-line bg-raised text-muted',
-                  f.status === 'ok' && 'border-route-agent/40 bg-raised text-ink',
+                  'animate-chip-in relative inline-flex max-w-[18rem] items-center gap-1.5 overflow-hidden rounded-control border py-1 pl-2.5 pr-1.5 text-[12.5px] transition-colors duration-300',
+                  f.status === 'error' && 'border-danger/45 text-danger',
+                  f.status === 'uploading' && 'border-line text-muted',
+                  f.status === 'ok' && 'border-line text-ink',
                 )}
               >
                 {f.status === 'uploading' ? (
-                  <Loader2 className="size-3.5 shrink-0 animate-spin" />
+                  <Loader2 className="size-3.5 shrink-0 animate-spin [animation-duration:1.6s]" strokeWidth={1.6} />
                 ) : f.status === 'ok' ? (
-                  <CircleCheck className="size-3.5 shrink-0 text-route-agent" />
+                  <CircleCheck className="size-3.5 shrink-0 text-route-agent" strokeWidth={1.6} />
                 ) : (
-                  <CircleAlert className="size-3.5 shrink-0" />
+                  <CircleAlert className="size-3.5 shrink-0" strokeWidth={1.6} />
                 )}
                 <span className="truncate">{f.name}</span>
                 {f.status === 'uploading' && f.progress && f.progress.percent > 0 && (
@@ -197,14 +197,14 @@ export const Composer = memo(
                 {f.status === 'uploading' && (
                   <span
                     aria-hidden
-                    className="absolute inset-x-0 bottom-0 h-0.5 origin-left bg-route-docs transition-transform duration-300"
+                    className="absolute inset-x-0 bottom-0 h-0.5 origin-left bg-route-docs transition-transform duration-700"
                     style={{ transform: `scaleX(${(f.progress?.percent ?? 0) / 100})` }}
                   />
                 )}
                 <button
                   type="button"
                   onClick={() => setFiles((prev) => prev.filter((p) => p.key !== f.key))}
-                  className="rounded p-0.5 text-faint transition-colors hover:bg-sunk hover:text-ink"
+                  className="rounded-full p-0.5 text-faint transition-colors hover:text-ink"
                   aria-label={`Remove ${f.name}`}
                 >
                   <X className="size-3" />
@@ -248,10 +248,10 @@ export const Composer = memo(
                   ? 'Approve or decline the action above, or send a new message to skip it'
                   : placeholder
           }
-          className="block max-h-60 min-h-[56px] w-full resize-none bg-transparent px-4 pt-4 pb-2 text-[15.5px] leading-relaxed text-ink outline-none placeholder:text-faint"
+          className="block max-h-60 min-h-[58px] w-full resize-none bg-transparent px-5 pt-4 pb-2 text-[16px] leading-[1.7] text-ink outline-none placeholder:text-faint"
         />
 
-        <div className="flex items-center justify-between gap-2 px-2.5 pb-2.5">
+        <div className="flex items-center justify-between gap-2 px-3 pb-3">
           <div className="flex items-center gap-2">
             <input
               ref={fileRef}
@@ -268,23 +268,22 @@ export const Composer = memo(
               type="button"
               onClick={() => fileRef.current?.click()}
               className={cn(
-                'group/attach inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[13px] font-medium',
-                'transition-[background-color,border-color,color,transform] duration-150 ease-out',
-                'hover:-translate-y-px hover:border-line-strong hover:bg-raised hover:text-ink hover:shadow-lift',
-                'active:translate-y-0 active:scale-[0.96] active:bg-sunk',
-                uploading ? 'border-line-strong bg-raised text-ink' : 'border-line bg-raised/60 text-muted',
+                'group/attach inline-flex h-9 items-center gap-1.5 rounded-control border px-3.5 text-[13px]',
+                'transition-[background-color,border-color,color] duration-300 ease-out',
+                'hover:border-line-strong hover:text-ink active:bg-ink/[0.05]',
+                uploading ? 'border-line-strong text-ink' : 'border-line text-muted',
               )}
               aria-label="Attach files to your document library"
               title={`Attach files (${UPLOAD_TYPES_LABEL}). They're added to your document library so you can ask about them. You can also drop files here.`}
             >
               {uploading ? (
-                <Loader2 className="size-4 animate-spin text-route-docs" />
+                <Loader2 className="size-4 animate-spin text-route-docs [animation-duration:1.6s]" strokeWidth={1.6} />
               ) : (
-                <Paperclip className="size-4 transition-transform duration-200 group-hover/attach:-rotate-12 group-hover/attach:text-route-docs" />
+                <Paperclip className="size-4 transition-colors duration-300 group-hover/attach:text-route-docs" strokeWidth={1.6} />
               )}
               <span className="hidden sm:inline">{uploading ? 'Uploading…' : 'Attach'}</span>
               {ready.length > 0 && !uploading && (
-                <span className="rounded-full bg-route-docs/15 px-1.5 text-[11.5px] font-semibold text-route-docs">{ready.length}</span>
+                <span className="rounded-full bg-route-docs/15 px-1.5 text-[11.5px] font-medium text-route-docs">{ready.length}</span>
               )}
             </button>
             <button
@@ -293,13 +292,12 @@ export const Composer = memo(
               disabled={!deepAvailable}
               aria-pressed={deep}
               className={cn(
-                'inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[13px] font-medium',
-                'transition-[background-color,border-color,color,transform] duration-150 ease-out',
-                'hover:-translate-y-px hover:shadow-lift active:translate-y-0 active:scale-[0.96]',
-                'disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:translate-y-0 disabled:hover:shadow-none',
+                'inline-flex h-9 items-center gap-1.5 rounded-control border px-3.5 text-[13px]',
+                'transition-[background-color,border-color,color] duration-300 ease-out',
+                'disabled:cursor-not-allowed disabled:opacity-40',
                 deep
-                  ? 'border-route-agent/60 bg-route-agent/12 text-route-agent'
-                  : 'border-line bg-raised/60 text-muted hover:border-line-strong hover:bg-raised hover:text-ink',
+                  ? 'border-route-agent/55 bg-route-agent/10 text-route-agent'
+                  : 'border-line text-muted hover:border-line-strong hover:text-ink',
               )}
               title={
                 deepAvailable
@@ -307,7 +305,7 @@ export const Composer = memo(
                   : 'Deep research needs web search (TAVILY_API_KEY or the ddgs package) or documents in your library.'
               }
             >
-              <Telescope className={cn('size-4', deep && 'text-route-agent')} />
+              <Telescope className={cn('size-4', deep && 'text-route-agent')} strokeWidth={1.6} />
               <span className="hidden sm:inline">Deep research</span>
             </button>
             {tooLong && (
@@ -321,7 +319,7 @@ export const Composer = memo(
             <button
               type="button"
               onClick={stop}
-              className="inline-flex size-10 items-center justify-center rounded-full border border-line-strong bg-raised text-ink transition-[background-color,transform] duration-150 hover:bg-sunk active:scale-90"
+              className="inline-flex size-[42px] items-center justify-center rounded-full border border-line-strong text-ink transition-colors duration-300 hover:bg-ink/[0.05]"
               aria-label="Stop generating"
               title="Stop generating (Esc)"
             >
@@ -332,7 +330,7 @@ export const Composer = memo(
               type="button"
               onClick={submit}
               disabled={!canSend}
-              className="inline-flex size-10 items-center justify-center rounded-full bg-accent text-accent-ink transition-[opacity,transform] duration-150 hover:scale-105 active:scale-90 disabled:scale-100 disabled:opacity-35"
+              className="inline-flex size-[42px] items-center justify-center rounded-full bg-ink text-bg transition-opacity duration-300 hover:opacity-85 disabled:opacity-25"
               aria-label="Send message"
               title="Send (Enter). Shift + Enter adds a new line."
             >

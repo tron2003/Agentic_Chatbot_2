@@ -126,6 +126,8 @@ class Settings(BaseSettings):
 
     environment: str = Field("development", description="development | production")
     app_name: str = "Reittiä"  # shown in the UI and to connected apps; APP_NAME in .env overrides it
+    # Who built the assistant, for "who made you?" (identity guardrail). Empty: not mentioned.
+    assistant_made_by: str = ""
     app_version: str = "2.6.0"
 
     # Paths

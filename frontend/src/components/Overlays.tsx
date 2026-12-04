@@ -17,7 +17,7 @@ export function Toasts() {
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 6 }}
             className={cn(
-              'glass pointer-events-auto flex max-w-[30rem] items-start gap-3 rounded-xl border px-3.5 py-2.5 text-[14px] shadow-lift',
+              'pointer-events-auto bg-raised flex max-w-[30rem] items-start gap-3 rounded-xl border px-3.5 py-2.5 text-[14px] shadow-lift',
               t.kind === 'error' ? 'border-danger/50 text-ink' : 'border-line text-ink',
             )}
           >
@@ -38,7 +38,7 @@ export function ApiKeyDialog() {
   const [value, setValue] = useState('');
   if (!needsApiKey) return null;
   return (
-    <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm">
+    <div className="fixed inset-0 z-[70] flex items-center justify-center bg-scrim p-4">
       <form
         role="dialog"
         aria-modal="true"
@@ -47,10 +47,10 @@ export function ApiKeyDialog() {
           e.preventDefault();
           void submitApiKey(value);
         }}
-        className="w-full max-w-[400px] rounded-2xl border border-line bg-bg p-5 shadow-lift"
+        className="w-full max-w-[400px] rounded-2xl border border-line sheet p-5 shadow-lift"
       >
         <KeyRound className="size-6 text-route-chat" />
-        <h2 id="key-title" className="mt-3 text-[18px] font-[780] text-ink">
+        <h2 id="key-title" className="mt-3 font-display text-[19px] font-semibold text-ink">
           Enter the access key
         </h2>
         <p className="mt-1 text-[14px] leading-relaxed text-muted">This deployment requires a key. It's saved in this browser only.</p>
@@ -76,7 +76,7 @@ export function SetupBanner() {
   const [checking, setChecking] = useState(false);
   if (serverDown) {
     return (
-      <div className="glass mx-auto mt-16 w-fit max-w-[calc(100%-2rem)] rounded-xl border border-danger/50 px-4 py-2 text-center text-[13.5px] text-ink">
+      <div className="mx-auto bg-raised mt-16 w-fit max-w-[calc(100%-2rem)] rounded-xl border border-danger/50 px-4 py-2 text-center text-[13.5px] text-ink">
         Can't reach the server. Start the backend with <code className="font-mono text-[12.5px]">python run.py</code>; this page reconnects on its own.
       </div>
     );
@@ -85,7 +85,7 @@ export function SetupBanner() {
     return (
       <div
         role="status"
-        className="glass mx-auto mt-16 flex w-fit max-w-[calc(100%-2rem)] flex-wrap items-center justify-center gap-x-3 gap-y-1.5 rounded-xl border border-route-docs/60 px-4 py-2 text-center text-[13.5px] text-ink"
+        className="mx-auto bg-raised mt-16 flex w-fit max-w-[calc(100%-2rem)] flex-wrap items-center justify-center gap-x-3 gap-y-1.5 rounded-xl border border-route-docs/60 px-4 py-2 text-center text-[13.5px] text-ink"
       >
         <span>{meta.llm_error ?? 'No language model is configured.'}</span>
         <button

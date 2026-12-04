@@ -3,8 +3,8 @@ import { describeActivity } from '@/lib/activity';
 import type { Route, Step } from '@/lib/types';
 import { prefersReducedMotion } from '@/lib/utils';
 
-const TYPE_MS = 22; // per character
-const HOLD_MS = 1500; // a finished phrase stays this long before the next one
+const TYPE_MS = 28; // per character: unhurried
+const HOLD_MS = 2200; // a finished phrase stays this long before the next one
 
 function hue(text: string): number {
   let h = 0;
@@ -19,7 +19,7 @@ export function SiteBadge({ host, delay = 0 }: { host: string; delay?: number })
     <span
       title={host}
       className="activity-in inline-flex size-[18px] shrink-0 items-center justify-center rounded-full text-[10px] font-bold uppercase text-white ring-2 ring-bg"
-      style={{ background: `hsl(${h} 55% 45%)`, animationDelay: `${delay}ms` }}
+      style={{ background: `hsl(${h} 28% 42%)`, animationDelay: `${delay}ms` }}
     >
       {host.replace(/^www\./, '')[0]}
     </span>
@@ -28,8 +28,8 @@ export function SiteBadge({ host, delay = 0 }: { host: string; delay?: number })
 
 /**
  * Shown under the route while the answer hasn't started: what is happening right now,
- * typed out phrase by phrase with a light shimmer ("Searching “nvidia price”…",
- * "Reading reuters.com…"), with the sites being read as badges.
+ * typed out phrase by phrase, then breathing slowly ("Searching “nvidia price”…",
+ * "Reading reuters.com…"), with the sites being read as muted lettered badges.
  */
 export function LiveActivity({ steps, route }: { steps: Step[]; route?: Route }) {
   const { phrases, sites } = useMemo(() => describeActivity(steps, route), [steps, route]);
@@ -72,7 +72,7 @@ export function LiveActivity({ steps, route }: { steps: Step[]; route?: Route })
         </span>
       )}
       <span className="min-w-0 truncate text-[14.5px]" aria-hidden>
-        <span className={typing ? 'text-muted' : 'shimmer-text'}>{phrase.slice(0, shown)}</span>
+        <span className={typing ? 'text-muted' : 'breathe-text'}>{phrase.slice(0, shown)}</span>
         {typing && <span className="typing-caret" />}
       </span>
     </div>

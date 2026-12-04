@@ -33,6 +33,7 @@ from agentic_chatbot.core.settings import config_section
 from agentic_chatbot.entity.chat_state import Chatbot
 from agentic_chatbot.exception.exception import LLMConfigError
 from agentic_chatbot.logging.logging_utils import ExecutionTimer
+from agentic_chatbot.nodes.answer_guard import finish_answer
 from agentic_chatbot.nodes.events import emit, step
 from agentic_chatbot.prompts.research_prompt import PLAN_PROMPT, REFLECT_PROMPT, WRITE_PROMPT, today
 from agentic_chatbot.services.knowledge_base import get_knowledge_base
@@ -371,6 +372,7 @@ async def research_write(state: Chatbot, config: RunnableConfig) -> dict:
             user_context += f"\nEarlier in this conversation:\n{state.summary}\n"
 
         answer, response_id, sources = "", None, []
+        meta: dict[str, Any] = {}
         limit, chars = max_sources, budget
         for attempt in range(2):
             if attempt:  # the retry: half the sources (at least 2), a third of the text
@@ -389,6 +391,8 @@ async def research_write(state: Chatbot, config: RunnableConfig) -> dict:
             messages = [SystemMessage(content=system), *context_window(state.messages, max_tokens=1200)]
             response = await get_llm("main").ainvoke(messages, config=config)
             answer, response_id = strip_think(message_text(response.content)), response.id
+            if answer:
+                answer, meta = finish_answer(answer, response, question, route="research")
             if answer or not sources:
                 break
             logger.warning("Report writer returned nothing (attempt %d, %d sources)", attempt + 1, len(sources))
@@ -401,4 +405,4 @@ async def research_write(state: Chatbot, config: RunnableConfig) -> dict:
         else:
             step("thinking", "Wrote the report", f"{len(sources)} sources", step_id="research-write")
         # Notes are only needed for this turn; clearing them keeps the saved thread small.
-        return {"messages": [AIMessage(content=answer, id=response_id)], "research_notes": None}
+        return {"messages": [AIMessage(content=answer, id=response_id, response_metadata=meta)], "research_notes": None}

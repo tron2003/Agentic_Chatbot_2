@@ -3,12 +3,13 @@ import { motion, useReducedMotion } from 'motion/react';
 import { ArrowUpRight, Brain, Cable, FileSpreadsheet, FileText, Folder, Library, Plus } from 'lucide-react';
 import { Composer, type ComposerHandle } from './Composer';
 import { RouteMap } from './RouteMap';
+import { ROUTE_VAR, RouteMark } from './ui/Marks';
 import { api } from '@/lib/api';
 import { useChat } from '@/lib/chat-store';
 import { ROUTE_LABEL, type MemoryItem, type Route } from '@/lib/types';
 import { APP_NAME_FALLBACK, boardTime, cn, greeting, nameFromMemories } from '@/lib/utils';
 
-const LINE: Record<Route, string> = { chat: 'var(--route-chat)', rag: 'var(--route-docs)', agent: 'var(--route-agent)' };
+const LINE = ROUTE_VAR;
 const SHEET = /\.(xlsx|xlsm|xls|csv|tsv)$/i;
 
 /** The local time, updated on the minute. */
@@ -31,10 +32,10 @@ function useClock() {
 /** A small titled block in the side column. The title row carries its own action. */
 function Side({ icon, title, action, children }: { icon: ReactNode; title: string; action?: ReactNode; children: ReactNode }) {
   return (
-    <section className="border-t border-line pt-3.5">
-      <div className="mb-2 flex items-center gap-2">
+    <section className="border-t border-line pt-4">
+      <div className="mb-2.5 flex items-center gap-2">
         <span className="text-muted">{icon}</span>
-        <h2 className="flex-1 text-[14px] font-semibold text-ink">{title}</h2>
+        <h2 className="flex-1 font-display text-[15.5px] font-semibold text-ink">{title}</h2>
         {action}
       </div>
       {children}
@@ -44,16 +45,17 @@ function Side({ icon, title, action, children }: { icon: ReactNode; title: strin
 
 function SideLink({ onClick, children }: { onClick: () => void; children: ReactNode }) {
   return (
-    <button type="button" onClick={onClick} className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[12.5px] text-muted hover:bg-raised hover:text-ink">
+    <button type="button" onClick={onClick} className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[12.5px] text-muted transition-colors hover:text-ink">
       {children}
     </button>
   );
 }
 
 /**
- * Home: a departures board of the user's own work. The greeting uses the name the
- * assistant remembers; recent chats are listed with the route each one took; the side
- * column shows what it knows, the library and the connections, each one click away.
+ * Home: a quiet page of the user's own work. The greeting uses the name the assistant
+ * remembers; recent chats are listed with the route each one took; the side column shows
+ * what it knows, the library and the connections, each one click away. Nothing moves
+ * except a gentle settle when the page opens.
  */
 export function Welcome({ onOpenLibrary }: { onOpenLibrary: () => void }) {
   // scopedDocuments here = the general library (files outside projects), which is what a chat from home can read.
@@ -105,34 +107,34 @@ export function Welcome({ onOpenLibrary }: { onOpenLibrary: () => void }) {
   }, [sheets, files, documents.length, web, onOpenLibrary]);
 
   const enter = (delay: number) =>
-    reduced ? {} : { initial: { opacity: 0, y: 8 }, animate: { opacity: 1, y: 0 }, transition: { duration: 0.45, delay, ease: [0.2, 0.7, 0.2, 1] as const } };
+    reduced ? {} : { initial: { opacity: 0, y: 6 }, animate: { opacity: 1, y: 0 }, transition: { duration: 0.8, delay, ease: [0.2, 0.7, 0.2, 1] as const } };
 
   const time = now.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
   const date = now.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' });
 
   return (
-    <div className="mx-auto flex min-h-full w-full max-w-[1080px] flex-col px-4 pb-10 pt-20 sm:px-8 lg:pt-24">
+    <div className="mx-auto flex min-h-full w-full max-w-[1080px] flex-col px-5 pb-12 pt-24 sm:px-10 lg:pt-28">
       {/* greeting and clock */}
       <motion.header {...enter(0)} className="flex flex-wrap items-end justify-between gap-x-8 gap-y-3">
         <div className="min-w-0">
-          <h1 className="text-[clamp(2.1rem,4.6vw,3.4rem)] font-[820] leading-[1.02] tracking-[-0.03em] text-ink text-balance">
+          <h1 className="font-display text-[clamp(2rem,4vw,3rem)] font-semibold leading-[1.15] text-ink text-balance">
             {greeting(now)}
             {name ? `, ${name}.` : '.'}
           </h1>
-          <p className="mt-2.5 max-w-[60ch] text-[15.5px] leading-relaxed text-muted text-pretty">
+          <p className="mt-3 max-w-[58ch] text-[15.5px] leading-[1.8] text-muted text-pretty">
             Ask anything. {app} picks the route: a direct answer, your documents, or Deep research with sources.
           </p>
         </div>
         <div className="text-right tabular-nums" aria-label={`${time}, ${date}`}>
-          <p className="text-[clamp(1.9rem,3.6vw,2.6rem)] font-[300] leading-none tracking-[-0.02em] text-ink">{time}</p>
-          <p className="mt-1.5 text-[13.5px] text-muted">{date}</p>
+          <p className="font-display text-[clamp(1.7rem,3.2vw,2.3rem)] font-medium leading-none text-ink">{time}</p>
+          <p className="mt-2 text-[13.5px] text-muted">{date}</p>
         </div>
       </motion.header>
 
       {/* composer and suggestions */}
-      <motion.div {...enter(0.08)} className="mt-7">
+      <motion.div {...enter(0.1)} className="mt-9">
         <Composer ref={composer} autoFocus placeholder={`Message ${app}, or drop a file`} />
-        <ul className="mt-3 flex flex-wrap gap-2" aria-label="Suggestions">
+        <ul className="mt-3.5 flex flex-wrap gap-2" aria-label="Suggestions">
           {suggestions.map((s) => (
             <li key={s.text}>
               <button
@@ -140,9 +142,9 @@ export function Welcome({ onOpenLibrary }: { onOpenLibrary: () => void }) {
                 onMouseEnter={() => setHover(s.route)}
                 onMouseLeave={() => setHover(null)}
                 onClick={() => (s.action ? s.action() : void send(s.text))}
-                className="group inline-flex max-w-full items-center gap-2 rounded-full border border-line bg-raised/70 py-1.5 pl-2.5 pr-3.5 text-[13.5px] text-ink transition-colors hover:border-line-strong hover:bg-raised"
+                className="group inline-flex max-w-full items-center gap-2 rounded-control border border-line bg-raised py-1.5 pl-3 pr-3.5 text-[13.5px] text-ink transition-colors duration-300 hover:border-line-strong"
               >
-                <span className="size-2 shrink-0 rounded-full" style={{ background: LINE[s.route] }} aria-hidden />
+                <span className="size-1.5 shrink-0 rounded-full" style={{ background: LINE[s.route] }} aria-hidden />
                 <span className="truncate">{s.text}</span>
               </button>
             </li>
@@ -150,11 +152,11 @@ export function Welcome({ onOpenLibrary }: { onOpenLibrary: () => void }) {
         </ul>
       </motion.div>
 
-      <div className="mt-10 grid gap-x-12 gap-y-10 lg:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)]">
-        {/* departures: the user's recent chats */}
-        <motion.section {...enter(0.14)} aria-labelledby="board-title">
-          <div className="mb-1 flex items-baseline justify-between">
-            <h2 id="board-title" className="text-[14px] font-semibold text-ink">
+      <div className="mt-14 grid gap-x-14 gap-y-12 lg:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)]">
+        {/* the user's recent chats */}
+        <motion.section {...enter(0.18)} aria-labelledby="board-title">
+          <div className="mb-1.5 flex items-baseline justify-between">
+            <h2 id="board-title" className="font-display text-[15.5px] font-semibold text-ink">
               Recent chats
             </h2>
             {recent.length > 0 && <span className="text-[12.5px] text-faint">{conversations.length} in all</span>}
@@ -180,15 +182,15 @@ export function Welcome({ onOpenLibrary }: { onOpenLibrary: () => void }) {
               {recent.map((c, i) => {
                 const route = (c.last_route ?? null) as Route | null;
                 return (
-                  <li key={c.id} className="flap-in border-b border-line" style={{ animationDelay: `${120 + i * 70}ms` }}>
+                  <li key={c.id} className="settle-in border-b border-line" style={{ animationDelay: `${160 + i * 90}ms` }}>
                     <button
                       type="button"
                       onClick={() => void open(c.id)}
-                      className="group grid w-full grid-cols-[4.75rem_6px_minmax(0,1fr)_auto] items-center gap-x-3.5 py-3 text-left sm:grid-cols-[5.5rem_6px_minmax(0,1fr)_7.5rem_auto]"
+                      className="group grid w-full grid-cols-[4.75rem_22px_minmax(0,1fr)_auto] items-center gap-x-3.5 py-3.5 text-left sm:grid-cols-[5.5rem_22px_minmax(0,1fr)_7.5rem_auto]"
                     >
-                      <span className="text-[13px] tabular-nums text-muted">{boardTime(c.updated_at, now)}</span>
-                      <span className="h-7 w-[6px] rounded-full" style={{ background: route ? LINE[route] : 'var(--line-strong)' }} aria-hidden />
-                      <span className="min-w-0 truncate text-[15px] font-medium text-ink group-hover:underline group-hover:decoration-line-strong group-hover:underline-offset-4">
+                      <span className="text-[13px] tabular-nums text-faint">{boardTime(c.updated_at, now)}</span>
+                      {route ? <RouteMark route={route} /> : <span className="h-[3px] w-[22px] rounded-full bg-line-strong dark:h-4 dark:w-4" aria-hidden />}
+                      <span className="min-w-0 truncate text-[15px] text-ink group-hover:underline group-hover:decoration-line-strong group-hover:underline-offset-4">
                         {c.title}
                         {c.project_id && projectName(c.project_id) ? (
                           <span className="ml-2 text-[12.5px] font-normal text-faint">in {projectName(c.project_id)}</span>
@@ -207,7 +209,7 @@ export function Welcome({ onOpenLibrary }: { onOpenLibrary: () => void }) {
         </motion.section>
 
         {/* what it knows, what it can read, what it can reach */}
-        <motion.aside {...enter(0.2)} className="space-y-6" aria-label="Your workspace">
+        <motion.aside {...enter(0.26)} className="space-y-7" aria-label="Your workspace">
           {memoryOn && (
             <Side
               icon={<Brain className="size-4 text-accent" />}
@@ -287,7 +289,7 @@ export function Welcome({ onOpenLibrary }: { onOpenLibrary: () => void }) {
                   <li
                     key={l.name}
                     title={l.detail}
-                    className="inline-flex items-center gap-1.5 rounded-full border border-line bg-raised/70 px-2.5 py-0.5 text-[13px] text-ink"
+                    className="inline-flex items-center gap-1.5 rounded-control border border-line bg-raised px-2.5 py-0.5 text-[13px] text-ink"
                   >
                     <span className={cn('size-1.5 rounded-full', l.status === 'ok' ? 'bg-route-agent' : l.status === 'failed' || l.status === 'unreachable' ? 'bg-danger' : 'bg-route-docs')} aria-hidden />
                     {l.label}

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { ChevronDown } from 'lucide-react';
 import { SiteBadge } from './LiveActivity';
+import { ROUTE_VAR } from './ui/Marks';
 import type { Route, Step } from '@/lib/types';
 import { cn, formatDuration, hostname } from '@/lib/utils';
 
@@ -19,7 +20,7 @@ function FoundItems({ items }: { items: NonNullable<Step['items']> }) {
           </>
         );
         const cls =
-          'inline-flex items-center gap-1.5 rounded-full border border-line bg-raised/60 py-0.5 pl-0.5 pr-2 text-[12px] text-muted';
+          'inline-flex items-center gap-1.5 rounded-full border border-line py-0.5 pl-0.5 pr-2.5 text-[12px] text-muted transition-colors';
         return (
           <li key={`${it.url ?? it.title}-${i}`} style={{ animationDelay: `${i * 70}ms` }} className="activity-in">
             {it.url ? (
@@ -38,12 +39,11 @@ function FoundItems({ items }: { items: NonNullable<Step['items']> }) {
   );
 }
 
-const ROUTE_VAR: Record<Route, string> = { chat: 'var(--route-chat)', rag: 'var(--route-docs)', agent: 'var(--route-agent)' };
 
 /**
- * The agent's reasoning drawn as a transit line: each step is a stop.
- * Running stops pulse; finished stops fill in. Expanded while the answer is
- * being produced, collapsed to a one-line summary afterwards.
+ * The steps behind an answer, as a quiet column of marks: running steps breathe,
+ * finished ones fill in. Open while the answer is being produced, folded to a
+ * one-line summary ("3 steps · 1.8 s") afterwards.
  */
 export function Timeline({ steps, route, live, elapsedMs }: { steps: Step[]; route?: Route; live: boolean; elapsedMs?: number }) {
   // Memory work (recall, save, summarise) isn't shown here: saving shows as a small "Memory updated" note under the answer.
@@ -65,11 +65,12 @@ export function Timeline({ steps, route, live, elapsedMs }: { steps: Step[]; rou
     : toolCount
       ? `, ${toolCount} ${toolCount === 1 ? 'tool call' : 'tool calls'}`
       : '';
+  const stepCount = `${visible.length} ${visible.length === 1 ? "step" : "steps"}`;
   const summary = waiting
-    ? 'Waiting for your approval'
+    ? `${stepCount}, paused for your OK`
     : live
       ? running?.title ?? 'Working'
-      : `${visible.length} ${visible.length === 1 ? 'step' : 'steps'}${tools}`;
+      : `${stepCount}${tools}`;
 
   return (
     <div className="mb-3">
@@ -77,14 +78,11 @@ export function Timeline({ steps, route, live, elapsedMs }: { steps: Step[]; rou
         type="button"
         onClick={() => setOpen((o) => !o)}
         aria-expanded={open}
-        className="group inline-flex items-center gap-2 rounded-lg py-1 pr-2 text-[13px] text-muted hover:text-ink"
+        className="group inline-flex items-center gap-2 rounded-lg py-1 pr-2 text-[13px] text-muted transition-colors hover:text-ink"
       >
-        <span className="relative flex size-3 items-center justify-center">
-          {live && <span className="absolute inline-flex size-3 animate-ping rounded-full opacity-50" style={{ background: color }} />}
-          <span className="relative size-2 rounded-full" style={{ background: color }} />
-        </span>
+        <span className={cn('size-1.5 rounded-full', live && 'breathe-dot')} style={{ background: color }} aria-hidden />
         <span className={cn(live && 'text-ink')}>{summary}</span>
-        {!live && elapsedMs ? <span className="text-faint">in {formatDuration(elapsedMs)}</span> : null}
+        {!live && elapsedMs ? <span className="text-faint">· {formatDuration(elapsedMs)}</span> : null}
         <ChevronDown className={cn('size-3.5 transition-transform', open && 'rotate-180')} />
       </button>
 
@@ -94,7 +92,7 @@ export function Timeline({ steps, route, live, elapsedMs }: { steps: Step[]; rou
             initial={{ height: 0, opacity: 0 }}
             animate={{ height: 'auto', opacity: 1 }}
             exit={{ height: 0, opacity: 0 }}
-            transition={{ duration: 0.22, ease: 'easeOut' }}
+            transition={{ duration: 0.4, ease: [0.2, 0.7, 0.2, 1] }}
             className="relative overflow-hidden pl-[5px]"
           >
             {visible.map((s, i) => {
@@ -103,14 +101,15 @@ export function Timeline({ steps, route, live, elapsedMs }: { steps: Step[]; rou
               <li key={s.id} className="relative flex gap-3 pb-3 pt-1 last:pb-1">
                 {/* line segment */}
                 {i < visible.length - 1 && (
-                  <span className="absolute left-[5px] top-[18px] bottom-[-4px] w-[2px] -translate-x-1/2 rounded" style={{ background: dot, opacity: 0.45 }} />
+                  <span className="absolute left-[5px] top-[18px] bottom-[-4px] w-px -translate-x-1/2" style={{ background: dot, opacity: 0.35 }} />
                 )}
-                <span className="relative mt-[5px] flex size-[11px] shrink-0 items-center justify-center">
-                  {(s.status === 'running' || s.status === 'waiting') && (
-                    <span className="absolute inline-flex size-[11px] animate-ping rounded-full opacity-60" style={{ background: dot }} />
-                  )}
+                <span className="relative mt-[6px] flex size-[11px] shrink-0 items-center justify-center">
                   <span
-                    className={cn('relative size-[11px] rounded-full border-2', s.status === 'declined' && 'border-dashed')}
+                    className={cn(
+                      'relative size-[9px] rounded-full border-[1.5px]',
+                      s.status === 'declined' && 'border-dashed',
+                      (s.status === 'running' || s.status === 'waiting') && 'breathe-dot',
+                    )}
                     style={{
                       borderColor: s.status === 'error' ? 'var(--danger)' : s.status === 'declined' ? 'var(--line-strong)' : dot,
                       background: s.status === 'done' ? dot : 'var(--bg)',
@@ -120,8 +119,8 @@ export function Timeline({ steps, route, live, elapsedMs }: { steps: Step[]; rou
                 <div className="min-w-0 flex-1">
                   <p
                     className={cn(
-                      'text-[13.5px] font-semibold leading-snug',
-                      s.status === 'running' ? 'shimmer-text' : s.status === 'declined' ? 'text-muted line-through decoration-line-strong' : 'text-ink',
+                      'text-[13.5px] font-medium leading-snug',
+                      s.status === 'running' ? 'breathe-text' : s.status === 'declined' ? 'text-muted line-through decoration-line-strong' : 'text-ink',
                     )}
                   >
                     {s.title}
@@ -140,7 +139,7 @@ export function Timeline({ steps, route, live, elapsedMs }: { steps: Step[]; rou
                     <p
                       className={cn(
                         'mt-0.5 line-clamp-2 text-[12.5px] leading-snug',
-                        s.status === 'error' ? 'text-danger' : s.status === 'waiting' ? 'font-semibold text-signal' : 'text-faint',
+                        s.status === 'error' ? 'text-danger' : s.status === 'waiting' ? 'font-medium text-signal' : 'text-faint',
                       )}
                     >
                       {s.result}

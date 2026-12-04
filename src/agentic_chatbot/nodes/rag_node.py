@@ -15,6 +15,7 @@ from agentic_chatbot.components.llm_loader import get_llm
 from agentic_chatbot.entity.chat_state import Chatbot
 from agentic_chatbot.exception.exception import VectorStoreException
 from agentic_chatbot.logging.logging_utils import ExecutionTimer
+from agentic_chatbot.nodes.answer_guard import finish_answer
 from agentic_chatbot.nodes.events import emit, step
 from agentic_chatbot.prompts.rag_prompt import build_rag_prompt
 from agentic_chatbot.services.retrieval import retrieve
@@ -72,4 +73,5 @@ async def rag_node(state: Chatbot, config: RunnableConfig) -> dict:
         messages = [SystemMessage(content=build_rag_prompt("\n\n".join(blocks), state.summary, state.user_memories))]
         messages.extend(context_window(state.messages))
         response = await get_llm("main").ainvoke(messages, config=config)
-        return {"messages": [AIMessage(content=strip_think(message_text(response.content)), id=response.id)]}
+        answer, meta = finish_answer(strip_think(message_text(response.content)), response, question, route="rag")
+        return {"messages": [AIMessage(content=answer, id=response.id, response_metadata=meta)]}

@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react';
-import { Backdrop } from '@/components/Backdrop';
 import { ChatView } from '@/components/ChatView';
 import { ConnectionsPanel } from '@/components/ConnectionsPanel';
 import { LibraryPanel } from '@/components/LibraryPanel';
@@ -9,8 +8,8 @@ import { ProjectHome } from '@/components/ProjectHome';
 import { ApiKeyDialog, SetupBanner, Toasts } from '@/components/Overlays';
 import { Sidebar } from '@/components/Sidebar';
 import { TopBar } from '@/components/TopBar';
+import { NightSky } from '@/components/ui/Marks';
 import { Welcome } from '@/components/Welcome';
-import { ParallaxProvider } from '@/hooks/parallax';
 import { useTheme } from '@/hooks/useTheme';
 import { ChatProvider, useChat } from '@/lib/chat-store';
 import { cn } from '@/lib/utils';
@@ -55,7 +54,7 @@ function Shell() {
 
   return (
     <div className="relative h-full overflow-hidden">
-      <Backdrop quiet />
+      <NightSky />
       <Sidebar
         open={sidebarOpen}
         onClose={() => setSidebarOpen(false)}
@@ -64,7 +63,7 @@ function Shell() {
         theme={choice}
         onCycleTheme={cycle}
       />
-      <main className={cn('relative z-10 h-full transition-[margin] duration-300 ease-out', sidebarOpen && 'lg:ml-[284px]')}>
+      <main className={cn('relative z-10 h-full transition-[margin] duration-500 ease-out', sidebarOpen && 'lg:ml-[272px]')}>
         <TopBar sidebarOpen={sidebarOpen} onToggleSidebar={() => setSidebarOpen(true)} onOpenLibrary={() => setLibraryOpen(true)} />
         <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex justify-center">
           <div className="pointer-events-auto">
@@ -96,9 +95,7 @@ function Shell() {
 export default function App() {
   return (
     <ChatProvider>
-      <ParallaxProvider>
-        <Shell />
-      </ParallaxProvider>
+      <Shell />
     </ChatProvider>
   );
 }

@@ -1,4 +1,9 @@
-"""Chat route: one model call with conversation memory. Tokens stream to the client."""
+"""Chat route: one model call with conversation memory. Tokens stream to the client.
+
+Questions about the assistant itself ("what model are you?") are answered
+without streaming, so the identity guardrail can correct a wrong claim before
+anything is shown (services/identity_guard.py).
+"""
 
 from __future__ import annotations
 
@@ -10,15 +15,22 @@ from langchain_core.runnables import RunnableConfig
 from agentic_chatbot.components.llm_loader import get_llm
 from agentic_chatbot.entity.chat_state import Chatbot
 from agentic_chatbot.logging.logging_utils import ExecutionTimer
+from agentic_chatbot.nodes.answer_guard import finish_answer
 from agentic_chatbot.prompts.prompt import build_chat_prompt
-from agentic_chatbot.utils.message_builder import context_window, message_text, strip_think
+from agentic_chatbot.services.identity_guard import is_identity_question
+from agentic_chatbot.utils.message_builder import context_window, latest_user_text, message_text, strip_think
 
 logger = logging.getLogger(__name__)
 
 
 async def chat_node(state: Chatbot, config: RunnableConfig) -> dict:
     with ExecutionTimer("chat_node", logger_instance=logger):
+        question = latest_user_text(state.messages)
+        quiet = is_identity_question(question)
+        call_config = {**config, "tags": [*config.get("tags", []), "nostream"]} if quiet else config
         messages = [SystemMessage(content=build_chat_prompt(state.summary, state.user_memories))]
         messages.extend(context_window(state.messages))
-        response = await get_llm("main").ainvoke(messages, config=config)
-        return {"messages": [AIMessage(content=strip_think(message_text(response.content)), id=response.id)]}
+        response = await get_llm("main").ainvoke(messages, config=call_config)
+        answer, meta = finish_answer(strip_think(message_text(response.content)), response, question,
+                                     streamed=not quiet, route="chat")
+        return {"messages": [AIMessage(content=answer, id=response.id, response_metadata=meta)]}

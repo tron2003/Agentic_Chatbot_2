@@ -37,6 +37,7 @@ from agentic_chatbot.exception.exception import CustomException
 from agentic_chatbot.integrations.webhooks import emit_event
 from agentic_chatbot.pipelines.chatbot_pipeline import ChatbotPipeline
 from agentic_chatbot.prompts.summary_prompt import TITLE_PROMPT
+from agentic_chatbot.services.identity_guard import ROUTERS
 from agentic_chatbot.services.store import ChatStore
 from agentic_chatbot.utils.message_builder import message_text, strip_think
 
@@ -100,6 +101,7 @@ class _Accumulator:
         self.steps: dict[str, dict] = {}
         self.sources: list[dict] = []
         self.pending: list[dict] | None = None  # actions waiting for approval
+        self.served_model: str | None = None  # the model a router (openrouter/free) picked for this answer
 
     @classmethod
     def from_message(cls, message: dict) -> _Accumulator:
@@ -127,6 +129,7 @@ class _Accumulator:
         elif kind == "answer":
             self.answer = ev.get("content") or ""
             self.route = self.route or ev.get("route")
+            self.served_model = ev.get("served_model") or self.served_model
         elif kind == "approval_required":
             self.pending = list(ev.get("actions") or [])
             for action in self.pending:
@@ -183,6 +186,9 @@ class ChatTurn:
             "sources": acc.sources,
             "elapsed_ms": elapsed,
             "model": llm["main"]["model"],
+            # Routers pick the model per message; keep the one that wrote this answer.
+            **({"served_model": acc.served_model}
+               if acc.served_model and llm["main"]["model"].lower() in ROUTERS else {}),
             "request_id": get_request_id(),
             "source": self.source,
             **({"mode": self.mode} if self.mode != "auto" else {}),

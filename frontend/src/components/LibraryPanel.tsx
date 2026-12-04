@@ -81,7 +81,7 @@ export function LibraryPanel({ open, onClose }: { open: boolean; onClose: () => 
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="fixed inset-0 z-40 bg-black/30 backdrop-blur-[2px]"
+            className="fixed inset-0 z-40 bg-scrim"
             onClick={onClose}
           />
           <motion.aside
@@ -92,20 +92,20 @@ export function LibraryPanel({ open, onClose }: { open: boolean; onClose: () => 
             initial={{ x: '100%' }}
             animate={{ x: 0 }}
             exit={{ x: '100%' }}
-            transition={{ type: 'spring', stiffness: 380, damping: 38 }}
+            transition={{ duration: 0.45, ease: [0.2, 0.7, 0.2, 1] }}
             onKeyDown={(e) => e.key === 'Escape' && onClose()}
-            className="fixed inset-y-0 right-0 z-50 flex w-full max-w-[420px] flex-col border-l border-line bg-bg shadow-lift"
+            className="fixed inset-y-0 right-0 z-50 flex w-full max-w-[420px] flex-col border-l border-line sheet shadow-lift"
           >
             <div className="flex items-start justify-between gap-4 px-5 pb-2 pt-5">
               <div>
-                <h2 id="library-title" className="text-[19px] font-[780] tracking-[-0.01em] text-ink">
+                <h2 id="library-title" className="font-display text-[20px] font-semibold text-ink">
                   {activeProject ? `${activeProject.name} files` : 'Document library'}
                 </h2>
                 <p className="mt-1 text-[14px] leading-relaxed text-muted">
                   Ask about anything in these files from any conversation. Answers cite the passages they use.
                 </p>
               </div>
-              <button ref={closeRef} type="button" onClick={onClose} className="rounded-lg p-1.5 text-muted hover:bg-raised hover:text-ink" aria-label="Close library">
+              <button ref={closeRef} type="button" onClick={onClose} className="rounded-lg p-1.5 text-muted hover:bg-ink/[0.05] hover:text-ink" aria-label="Close library">
                 <X className="size-4" />
               </button>
             </div>

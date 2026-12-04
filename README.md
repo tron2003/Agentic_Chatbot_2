@@ -53,15 +53,16 @@ Answers stream token by token. While Reittiä works, it types out what it's doin
 - **Model picker**: click the model name in the sidebar to choose a provider and model from live lists (OpenRouter with free models first, installed Ollama models, OpenAI, Anthropic, any OpenAI-compatible server). Models that can't call tools are marked. The choice applies on the next message, with an optional separate model for routing, titles and summaries.
 - **Providers**: Claude, OpenAI, OpenRouter, Ollama, any OpenAI-compatible server, plus a `demo` model that needs no key.
 - **Web search**: Tavily when `TAVILY_API_KEY` is set, otherwise DuckDuckGo (no key needed); Tavily failures also fall back to DuckDuckGo.
+- **Identity guardrail**: whatever model answers, the assistant introduces itself as Reittiä (`APP_NAME`) and names the model in use; free models that call themselves something else ("I'm Particle-1, created by Particle AI") are corrected before the answer is shown or saved. With `openrouter/free`, each answer shows the free model that wrote it.
 - **Routing**: the router model decides, with a plain one-word retry and a keyword fallback when the model is rate-limited. Explicit research requests always go to Deep research, and calculations about your spreadsheets always go to the tool agent.
 
 ### Platform
 - **Optional integrations** (off by default): delegate tasks to **OpenClaw**, Hermes or any OpenAI-compatible agent; let those apps use Reittiä as their model through an OpenAI-compatible `/v1` API; signed webhooks (OpenClaw hooks, n8n, Zapier); Reittiä as an **MCP server** for Claude Desktop, Cursor and other MCP clients. See [docs/integrations.md](docs/integrations.md).
 - **Production basics**: optional API-key auth, per-client rate limiting, request IDs in every log line and error, JSON logs, `/health` + `/ready` probes, upload size and type limits, sandboxed file tools, and graceful fallback to in-memory storage when Postgres, Ollama, MCP or a provider is missing in development.
 - **Live config reload**: saving `.env` or `config/config.yaml` takes effect on the next request, no restart needed.
-- **Home**: a departures board of your own work: a greeting with your name from memory, the local time, your recent chats with the route each one took, what Reittiä knows about you, your library and your connections. Suggestions come from your files and sheets.
-- **Answers** hang off their route's line, with maths rendered by KaTeX (`\[ … \]`, `\( … \)`, `$$ … $$`; single `$` stays text, so prices are safe).
-- **UI**: layered parallax, light/dark/system theme, keyboard shortcuts (`Ctrl K` new chat, `/` focus, `Esc` stop), responsive down to phone width, and reduced-motion support for every animation.
+- **Home**: a quiet overview of your own work: a greeting with your name from memory, the local time, your recent chats with the route each one took, what Reittiä knows about you, your library and your connections. Suggestions come from your files and sheets.
+- **Answers** start with their route's mark and the reason it was chosen, with maths rendered by KaTeX (`\[ … \]`, `\( … \)`, `$$ … $$`; single `$` stays text, so prices are safe).
+- **UI**: a calm, Japanese-inspired design with two themes: **Washi** by day (warm paper, sumi ink, a vermilion accent, an ensō logo and a 承 seal on approvals) and **Tsukimi** by night (deep indigo, moonlight and a lantern-amber accent). The theme follows your system or can be fixed to day or night. Zen Kaku Gothic New for text and Shippori Mincho for headings, self-hosted. Slow, quiet motion (no parallax or flashing), keyboard shortcuts (`Ctrl K` new chat, `/` focus, `Esc` stop), responsive down to phone width, and reduced-motion support for every animation.
 
 ## How a message flows
 

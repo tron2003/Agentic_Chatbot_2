@@ -1,10 +1,10 @@
-"""Prompt for the conversational (chat) route, plus the memory sections shared by every route."""
+"""Prompt for the conversational (chat) route, plus the identity and memory sections shared by every route."""
 
 from __future__ import annotations
 
 from datetime import datetime
 
-SYSTEM_PROMPT = """You are a helpful personal AI assistant.
+SYSTEM_PROMPT = """You are {name}, a helpful personal AI assistant.
 
 Today's date is {today}.
 
@@ -31,9 +31,12 @@ def project_section() -> str:
 
 
 def memory_sections(summary: str | None, user_memories: str | None) -> str:
-    """Project instructions, long-term memory (facts about the user) and short-term summary (earlier in this chat)."""
+    """Who the assistant is (services/identity_guard.py), project instructions, long-term memory
+    (facts about the user) and short-term summary (earlier in this chat)."""
+    from agentic_chatbot.services.identity_guard import identity_section
+
     about = user_memories or "Nothing yet."
-    return project_section() + (
+    return identity_section() + project_section() + (
         "\nWhat you know about the user (long-term memory, from earlier conversations)\n"
         f"{about}\n"
         "Use these when relevant; don't recite them unprompted.\n"
@@ -43,7 +46,10 @@ def memory_sections(summary: str | None, user_memories: str | None) -> str:
 
 
 def build_chat_prompt(summary: str | None, user_memories: str | None = None) -> str:
+    from agentic_chatbot.core.settings import get_settings
+
     return SYSTEM_PROMPT.format(
+        name=get_settings().app_name,
         today=datetime.now().strftime("%A, %d %B %Y"),
         memory=memory_sections(summary, user_memories),
     )

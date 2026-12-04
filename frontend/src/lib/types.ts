@@ -71,6 +71,8 @@ export interface UIMessage {
   error?: string;
   elapsedMs?: number;
   model?: string;
+  /** The model a router such as openrouter/free picked for this answer. */
+  servedModel?: string;
   /** Set while the answer is paused, waiting for the user to approve these actions. */
   pendingApproval?: PendingAction[];
   approvals?: ApprovalRecord[];
@@ -112,6 +114,7 @@ export interface StoredMessage {
     attachments?: Attachment[];
     elapsed_ms?: number;
     model?: string;
+    served_model?: string;
     stopped?: boolean;
     failed?: boolean;
     mode?: ChatMode;

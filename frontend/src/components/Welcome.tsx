@@ -7,6 +7,7 @@ import { ROUTE_VAR, RouteMark } from './ui/Marks';
 import { api } from '@/lib/api';
 import { useChat } from '@/lib/chat-store';
 import { ROUTE_LABEL, type MemoryItem, type Route } from '@/lib/types';
+import { useAuth } from '@/lib/auth';
 import { APP_NAME_FALLBACK, boardTime, cn, greeting, nameFromMemories } from '@/lib/utils';
 
 const LINE = ROUTE_VAR;
@@ -80,7 +81,12 @@ export function Welcome({ onOpenLibrary }: { onOpenLibrary: () => void }) {
     };
   }, [meta, memoryOn]);
 
-  const name = useMemo(() => nameFromMemories(memories ?? []), [memories]);
+  const { user } = useAuth();
+  // The name it learned in chat comes first; a new account falls back to the name it signed up with.
+  const name = useMemo(
+    () => nameFromMemories(memories ?? []) ?? (user?.name ? user.name.split(/\s+/)[0] : null),
+    [memories, user?.name],
+  );
   const projectName = (id: string) => projects.find((p) => p.id === id)?.name;
   const recent = conversations.slice(0, 6);
   const facts = (memories ?? []).filter((m) => !/^(name is|goes by)/i.test(m.content)).slice(0, 4);

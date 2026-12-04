@@ -30,8 +30,9 @@ from agentic_chatbot.components.embedding_runtime import EmbeddingTimeout, run_e
 from agentic_chatbot.components.ollama_service import ensure_ollama
 from agentic_chatbot.components.reranker import get_reranker, rerank_settings
 from agentic_chatbot.components.vector_store_loader import get_vector_store, vector_backend
-from agentic_chatbot.core.scope import current_scope
+from agentic_chatbot.core.scope import Scope, current_scope
 from agentic_chatbot.core.settings import config_section
+from agentic_chatbot.core.tenancy import ALL_USERS, LOCAL_USER, as_user, owner_filter
 from agentic_chatbot.exception.exception import FileProcessingException, VectorStoreException
 from agentic_chatbot.integrations.webhooks import emit_event
 from agentic_chatbot.services.doc_keywords import KEYWORDS_VERSION, extract_keywords
@@ -91,11 +92,18 @@ class KnowledgeBase:
         self._docs_cache = None
 
     async def documents(self) -> list[dict]:
-        """Documents visible to the current turn: its project's, or all of them outside a turn."""
+        """Documents visible to the current turn: the current user's, limited to the turn's project if any.
+
+        The cache holds every user's documents; each call filters to the current user, so one user's
+        cached list is never served to another."""
         if self._docs_cache is None:
-            self._docs_cache = await get_store().list_documents()
+            with as_user(ALL_USERS):
+                self._docs_cache = await get_store().list_documents()
+        owner = owner_filter()
         scope = current_scope()
-        return [d for d in self._docs_cache if scope is None or scope.allows(d["id"])]
+        return [d for d in self._docs_cache
+                if (owner is None or (d.get("owner_id") or LOCAL_USER) == owner)
+                and (scope is None or scope.allows(d["id"]))]
 
     async def document_names(self) -> list[str]:
         return [d["name"] for d in await self.documents()]
@@ -197,7 +205,9 @@ class KnowledgeBase:
     async def backfill_keywords(self) -> int:
         """(Re)compute keywords for documents indexed before keywords existed, or under older rules
         (``keywords_version``), from their stored passages. Returns how many were updated."""
-        docs = [d for d in await get_store().list_documents()
+        with as_user(ALL_USERS):  # a startup job over every user's documents
+            all_docs = await get_store().list_documents()
+        docs = [d for d in all_docs
                 if int(d.get("keywords_version") or 0) < KEYWORDS_VERSION and d.get("chunk_ids")]
         if not docs:
             return 0
@@ -253,6 +263,9 @@ class KnowledgeBase:
         cfg = config_section("rag")
         k = int(k or cfg.get("k", 6))
         scope = current_scope()
+        if scope is None and owner_filter() is not None:
+            # No project scope (scripts, MCP, the search API): still only the current user's documents.
+            scope = Scope(doc_ids=frozenset(d["id"] for d in await self.documents()))
         if scope is not None and not scope.doc_ids:
             return []  # this project (or the general library) has no documents
         rr = rerank_settings()

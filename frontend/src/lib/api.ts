@@ -42,6 +42,9 @@ export function setApiKey(key: string | null) {
   }
 }
 
+/** Fired on any 401, so the sign-in gate can take over (lib/auth.tsx). */
+export const AUTH_REQUIRED_EVENT = 'reittia:auth-required';
+
 export class ApiError extends Error {
   status: number;
   code: string;
@@ -76,10 +79,12 @@ async function toError(res: Response): Promise<ApiError> {
   if (res.status === 0 || res.status === 502 || res.status === 504) {
     message = "Can't reach the server. Is the backend running?";
   }
+  // A signed-out session (accounts on): the sign-in gate listens and shows the sign-in page.
+  if (res.status === 401) window.dispatchEvent(new CustomEvent(AUTH_REQUIRED_EVENT));
   return new ApiError(message, res.status, code, requestId);
 }
 
-async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+export async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   let res: Response;
   try {
     res = await fetch(`${API_URL}${path}`, {

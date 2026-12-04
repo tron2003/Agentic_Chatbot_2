@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Brain, Cable, Check, ChevronsUpDown, FolderOpen, FolderPlus, Library, Monitor, Moon, Pencil, Plus, Search, Sun, Trash2, X } from 'lucide-react';
+import { Brain, Cable, Check, ChevronsUpDown, FolderOpen, FolderPlus, Library, LogOut, Monitor, Moon, Pencil, Plus, Search, Sun, Trash2, X } from 'lucide-react';
 import { Logo } from './ui/Marks';
 import { THEME_LABEL, type ThemeChoice } from '@/hooks/useTheme';
+import { useAuth } from '@/lib/auth';
 import { useChat } from '@/lib/chat-store';
 import type { Conversation, Integration } from '@/lib/types';
 import { TYPING_SPEEDS } from '@/lib/typing';
@@ -310,6 +311,8 @@ export function Sidebar({
 
   const ThemeIcon = theme === 'dark' ? Moon : theme === 'light' ? Sun : Monitor;
   const themeLabel = `${THEME_LABEL[theme]}. Click to change.`;
+  const { user, accounts, signOut } = useAuth();
+  const canPickModel = !accounts || !!user?.is_admin;
 
   return (
     <>
@@ -425,9 +428,12 @@ export function Sidebar({
             <button
               type="button"
               onClick={() => setModelPickerOpen(true)}
-              disabled={serverDown || !meta}
+              disabled={serverDown || !meta || !canPickModel}
               className="group/model flex min-h-[38px] min-w-0 flex-1 items-center gap-2 rounded-lg px-1.5 text-left transition-colors duration-300 disabled:cursor-default"
-              title={meta?.llm_error ?? (meta ? `${meta.model.provider}: ${meta.model.model}. Click to change.` : undefined)}
+              title={
+                meta?.llm_error ??
+                (meta ? `${meta.model.provider}: ${meta.model.model}.${canPickModel ? ' Click to change.' : ' The admin chooses the model.'}` : undefined)
+              }
               aria-label={meta?.llm_ready ? `Model: ${meta.model.model}. Change model` : 'Choose a model'}
             >
               <span
@@ -437,12 +443,27 @@ export function Sidebar({
               <span className="min-w-0 flex-1 truncate text-[12.5px] text-muted group-hover/model:text-ink">
                 {serverDown ? 'Server unreachable' : meta ? (meta.llm_ready ? meta.model.model : 'Choose a model') : 'Connecting'}
               </span>
-              {meta && !serverDown && <ChevronsUpDown className="size-3.5 shrink-0 text-faint group-hover/model:text-ink" />}
+              {meta && !serverDown && canPickModel && <ChevronsUpDown className="size-3.5 shrink-0 text-faint group-hover/model:text-ink" />}
             </button>
             <button type="button" onClick={onCycleTheme} className="rounded-md p-1.5 text-muted transition-colors duration-300 hover:text-ink" aria-label={themeLabel} title={themeLabel}>
               <ThemeIcon className="size-4" strokeWidth={1.6} />
             </button>
           </div>
+          {accounts && user && (
+            <div className="flex items-center gap-2 px-2.5 pt-1">
+              <span className="min-w-0 flex-1 truncate text-[12.5px] text-muted" title={user.email}>
+                {user.name || user.email}
+              </span>
+              <button
+                type="button"
+                onClick={() => void signOut()}
+                className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 text-[12.5px] text-muted transition-colors hover:text-ink"
+              >
+                <LogOut className="size-3.5" strokeWidth={1.6} aria-hidden />
+                Sign out
+              </button>
+            </div>
+          )}
         </div>
       </aside>
     </>

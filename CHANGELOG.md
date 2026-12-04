@@ -1,5 +1,43 @@
 # Changelog
 
+## Unreleased: accounts, sign-in page and landing page (2026-12-04)
+
+### Added: accounts (Phase 1 of the production plan)
+- **Sign-up and sign-in** with email and password (`/api/auth/signup`, `login`, `logout`, `me`, `config`).
+  - New accounts confirm their email before they can sign in (`AUTH_REQUIRE_EMAIL_VERIFICATION`).
+  - "Forgot password" sends a reset link. Resetting signs out every other session.
+  - Links work once: confirm-email for 24 hours, reset for 1 hour.
+- **Sign-up is open to anyone** (`AUTH_SIGNUP_OPEN=false` makes it first-account-only).
+- **When it's on:** by default in production, off in development (`AUTH_ENABLED`). With accounts off, everything works as before for one local user.
+- **Security:**
+  - Passwords are hashed with scrypt (standard library, no new dependency).
+  - Sessions are random tokens in an httpOnly, SameSite=Lax cookie, stored only as a SHA-256 hash, and expire after `AUTH_SESSION_DAYS` (30) without use.
+  - Sign-in, sign-up and reset are limited to `AUTH_RATE_LIMIT_PER_MINUTE` (10) attempts per IP.
+  - A wrong password and an unknown email get the same answer in about the same time, and signing up with a taken address doesn't reveal it.
+  - Cookie requests that change something must come from this site.
+- **Email:** sent over SMTP when `SMTP_HOST` is set; without it, the links are written to the server log for development. Production refuses sign-ups until email works.
+- **Each user's data is private:**
+  - Conversations, messages, documents, projects, upload jobs and long-term memories have an owner, and every query filters by it.
+  - Another user's conversation, project, document, passage, upload job or memory answers 404. "Delete all" deletes only your own.
+  - A new chat can't reuse another user's conversation id.
+  - Document search, the router's document list and the knowledge-base cache only see your files.
+- **Admin:** the first account is the admin and takes over the chats, files, projects and memories made before accounts were switched on. Only the admin can change the model, MCP connections and service status.
+- **API keys** (`API_KEYS`, the OpenAI-compatible API, the MCP server) act as the admin. With accounts on, `/v1` and `/mcp` refuse requests until they have a key, so they can't be used to read the admin's data.
+- **Postgres migrations:** an `owner_id` column on conversations, documents and projects (existing rows become `local` until the first account claims them), plus `chatbot_users`, `chatbot_sessions` and `chatbot_auth_tokens`. All added at startup, as before.
+
+### Added: landing page and sign-in page
+- `/` for signed-out visitors is the "Ensō" landing page from the design canvas: the three routes, the approval card and the features, in Washi by day and Tsukimi by night.
+- `/signin`, `/signup`, `/forgot`, `/verify` and `/reset` are the "Engawa" sign-in page: a moonlit panel with the three routes beside the form. On phones the panel shrinks to a header.
+- The sidebar shows who is signed in and a Sign out button. The model picker is admin-only. Home greets new accounts by the name they signed up with.
+- A session that ends while you're using the app (expired, or signed out elsewhere) takes you back to sign-in.
+
+### Tests
+- `tests/test_accounts.py` (14):
+  - Sign-up, confirmation, sign-in, the cookie flags, wrong password vs unknown email, rules, reset, rate limit, closed sign-up, claiming old data, cross-site writes, admin-only settings, API keys.
+  - An isolation test: user B tries every one of user A's resources.
+  - Passes on the in-memory store and on Postgres 16 (`TEST_PG_URI`).
+- pytest 228 passed, vitest 51 passed.
+
 ## Unreleased: identity guardrail (2026-12-04)
 
 ### Fixed: free models introduced themselves as someone else

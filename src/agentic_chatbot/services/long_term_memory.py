@@ -53,7 +53,13 @@ def long_term_enabled() -> bool:
 
 
 def default_user_id() -> str:
-    return str(config_section("memory").get("user_id") or "local")
+    """Whose memories this request reads and writes: the signed-in user, or the configured local user."""
+    from agentic_chatbot.core.tenancy import LOCAL_USER, current_user_id
+
+    user = current_user_id()
+    if user != LOCAL_USER:
+        return user
+    return str(config_section("memory").get("user_id") or LOCAL_USER)
 
 
 def user_id_from(config: dict | None) -> str:

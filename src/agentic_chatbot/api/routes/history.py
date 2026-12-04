@@ -10,14 +10,14 @@ from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import PlainTextResponse, Response
 
+from agentic_chatbot.api.auth import authenticate
 from agentic_chatbot.api.schemas import ConversationDetail, ConversationOut, RenameRequest
-from agentic_chatbot.api.security import require_api_key
 from agentic_chatbot.core.settings import get_settings
 from agentic_chatbot.services.report_pdf import render_report_pdf, safe_filename
 from agentic_chatbot.services.store import get_store
 
 logger = logging.getLogger(__name__)
-router = APIRouter(prefix="/api", tags=["conversations"], dependencies=[Depends(require_api_key)])
+router = APIRouter(prefix="/api", tags=["conversations"], dependencies=[Depends(authenticate)])
 
 
 async def _forget_thread(request: Request, conversation_id: str) -> None:

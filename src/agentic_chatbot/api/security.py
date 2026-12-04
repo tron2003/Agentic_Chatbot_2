@@ -28,6 +28,9 @@ def _presented_key(request: Request) -> str | None:
 
 
 def client_identity(request: Request) -> str:
+    principal = getattr(request.state, "principal", None)
+    if principal is not None and principal.via == "session":
+        return f"user:{principal.user_id}"
     key = _presented_key(request)
     if key:
         return f"key:{key[-8:]}"

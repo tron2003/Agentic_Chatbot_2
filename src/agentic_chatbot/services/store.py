@@ -9,6 +9,11 @@ transcript plus metadata (route, sources, reasoning steps) for the sidebar.
 ``PostgresStore`` is used when DB_URI is set; ``MemoryStore`` otherwise.
 Table names are prefixed ``chatbot_`` so they never collide with the old
 ``chat_history`` table or tables created by an earlier init.sql.
+
+Every conversation, document and project has an owner. Reads, updates and
+deletes only see the current user's rows (``core/tenancy.py``), so one user
+can't open, list or change another's. Accounts, sessions and one-time email
+tokens (verification, password reset) live here too (services/auth.py).
 """
 
 from __future__ import annotations
@@ -23,12 +28,20 @@ from typing import Any
 
 from agentic_chatbot.core.db import check_postgres, unreachable_hint
 from agentic_chatbot.core.settings import get_settings, pg_conninfo
-from agentic_chatbot.exception.exception import DatabaseException
+from agentic_chatbot.core.tenancy import LOCAL_USER, current_user_id, owner_filter
+from agentic_chatbot.exception.exception import DatabaseException, NotFoundException
 
 logger = logging.getLogger(__name__)
 
 
 NO_PROJECT = "none"  # list filter: only conversations or documents outside every project
+
+
+class ConversationTaken(NotFoundException):
+    """A new conversation was asked for with an id another user already has. Reported as not found."""
+
+    def __init__(self) -> None:
+        super().__init__("Conversation id belongs to another user", public_message="Conversation not found.")
 
 
 def utcnow() -> datetime:
@@ -84,6 +97,47 @@ class ChatStore(ABC):
     @abstractmethod
     async def set_document_keywords(self, doc_id: str, keywords: list[str], version: int = 0) -> None: ...
 
+    # ownership
+    @abstractmethod
+    async def conversation_owner(self, conversation_id: str) -> str | None:
+        """Owner of a conversation id, whoever asks (to refuse ids that belong to someone else)."""
+    @abstractmethod
+    async def claim_local_data(self, user_id: str) -> int:
+        """Give conversations, documents and projects made before accounts (owner ``local``) to ``user_id``."""
+
+    # accounts
+    @abstractmethod
+    async def create_user(self, user: dict) -> dict | None:
+        """None when the email is taken."""
+    @abstractmethod
+    async def get_user(self, user_id: str) -> dict | None: ...
+    @abstractmethod
+    async def get_user_by_email(self, email: str) -> dict | None: ...
+    @abstractmethod
+    async def count_users(self) -> int: ...
+    @abstractmethod
+    async def first_admin(self) -> dict | None: ...
+    @abstractmethod
+    async def update_user(self, user_id: str, **fields: Any) -> dict | None: ...
+    @abstractmethod
+    async def create_session(self, token_hash: str, user_id: str, expires_at: datetime) -> None: ...
+    @abstractmethod
+    async def get_session(self, token_hash: str) -> dict | None:
+        """{user_id, expires_at, last_seen_at}, or None. Expired sessions are returned too; the caller checks."""
+    @abstractmethod
+    async def touch_session(self, token_hash: str, expires_at: datetime) -> None: ...
+    @abstractmethod
+    async def delete_session(self, token_hash: str) -> None: ...
+    @abstractmethod
+    async def delete_user_sessions(self, user_id: str) -> int: ...
+    @abstractmethod
+    async def create_token(self, token_hash: str, user_id: str, purpose: str, expires_at: datetime) -> None: ...
+    @abstractmethod
+    async def consume_token(self, token_hash: str, purpose: str) -> str | None:
+        """The user id for an unexpired, unused token of this purpose; the token can't be used again."""
+    @abstractmethod
+    async def delete_tokens(self, user_id: str, purpose: str) -> None: ...
+
     # projects
     @abstractmethod
     async def create_project(self, project_id: str, name: str, instructions: str = "") -> dict: ...
@@ -100,6 +154,12 @@ class ChatStore(ABC):
 # ─── In-memory ──────────────────────────────────────────────────────────────
 
 
+def _mine(row: dict) -> bool:
+    """True when the current user may see this row."""
+    owner = owner_filter()
+    return owner is None or (row.get("owner_id") or LOCAL_USER) == owner
+
+
 class MemoryStore(ChatStore):
     backend = "memory"
 
@@ -108,14 +168,24 @@ class MemoryStore(ChatStore):
         self._msgs: dict[str, list[dict]] = {}
         self._docs: dict[str, dict] = {}
         self._projects: dict[str, dict] = {}
+        self._users: dict[str, dict] = {}
+        self._sessions: dict[str, dict] = {}
+        self._tokens: dict[str, dict] = {}
         self._lock = asyncio.Lock()
+
+    def _conv_row(self, conversation_id: str) -> dict | None:
+        conv = self._convs.get(conversation_id)
+        return conv if conv and _mine(conv) else None
 
     async def create_conversation(self, conversation_id: str, title: str, project_id: str | None = None) -> dict:
         async with self._lock:
-            if conversation_id not in self._convs:
+            existing = self._convs.get(conversation_id)
+            if existing and not _mine(existing):
+                raise ConversationTaken()
+            if existing is None:
                 now = utcnow()
                 self._convs[conversation_id] = {"id": conversation_id, "title": title, "created_at": now, "updated_at": now,
-                                                "project_id": project_id}
+                                                "project_id": project_id, "owner_id": current_user_id()}
                 self._msgs[conversation_id] = []
             return self._public(self._convs[conversation_id])
 
@@ -133,11 +203,15 @@ class MemoryStore(ChatStore):
         }
 
     async def get_conversation(self, conversation_id: str) -> dict | None:
-        conv = self._convs.get(conversation_id)
+        conv = self._conv_row(conversation_id)
         return self._public(conv) if conv else None
 
+    async def conversation_owner(self, conversation_id: str) -> str | None:
+        conv = self._convs.get(conversation_id)
+        return (conv.get("owner_id") or LOCAL_USER) if conv else None
+
     async def list_conversations(self, query: str | None = None, limit: int = 100, project: str | None = None) -> list[dict]:
-        convs = sorted(self._convs.values(), key=lambda c: c["updated_at"], reverse=True)
+        convs = sorted((c for c in self._convs.values() if _mine(c)), key=lambda c: c["updated_at"], reverse=True)
         if project is not None:
             want = None if project == NO_PROJECT else project
             convs = [c for c in convs if c.get("project_id") == want]
@@ -150,7 +224,7 @@ class MemoryStore(ChatStore):
         return [self._public(c) for c in convs[:limit]]
 
     async def rename_conversation(self, conversation_id: str, title: str) -> bool:
-        conv = self._convs.get(conversation_id)
+        conv = self._conv_row(conversation_id)
         if not conv:
             return False
         conv["title"] = title
@@ -158,17 +232,22 @@ class MemoryStore(ChatStore):
         return True
 
     async def delete_conversation(self, conversation_id: str) -> bool:
-        existed = self._convs.pop(conversation_id, None) is not None
+        if not self._conv_row(conversation_id):
+            return False
+        self._convs.pop(conversation_id, None)
         self._msgs.pop(conversation_id, None)
-        return existed
+        return True
 
     async def delete_all_conversations(self) -> int:
-        n = len(self._convs)
-        self._convs.clear()
-        self._msgs.clear()
-        return n
+        ids = [cid for cid, c in self._convs.items() if _mine(c)]
+        for cid in ids:
+            self._convs.pop(cid, None)
+            self._msgs.pop(cid, None)
+        return len(ids)
 
     async def get_messages(self, conversation_id: str) -> list[dict]:
+        if not self._conv_row(conversation_id):
+            return []
         return deepcopy(self._msgs.get(conversation_id, []))
 
     async def add_message(self, conversation_id: str, message_id: str, role: str, content: str, metadata: dict | None = None) -> dict:
@@ -195,16 +274,21 @@ class MemoryStore(ChatStore):
             return deepcopy(msg)
 
     async def delete_last_assistant(self, conversation_id: str) -> None:
+        if not self._conv_row(conversation_id):
+            return
         msgs = self._msgs.get(conversation_id, [])
         if msgs and msgs[-1]["role"] == "assistant":
             msgs.pop()
 
     async def stats(self) -> dict:
-        total = sum(len(v) for v in self._msgs.values())
-        return {"conversations": len(self._convs), "messages": total, "documents": len(self._docs)}
+        convs = [c["id"] for c in self._convs.values() if _mine(c)]
+        total = sum(len(self._msgs.get(c, [])) for c in convs)
+        return {"conversations": len(convs), "messages": total,
+                "documents": sum(1 for d in self._docs.values() if _mine(d))}
 
     async def add_document(self, doc: dict) -> None:
-        self._docs[doc["id"]] = {"project_id": None, "keywords": [], "keywords_version": 0, **doc,
+        self._docs[doc["id"]] = {"project_id": None, "keywords": [], "keywords_version": 0,
+                                 "owner_id": current_user_id(), **doc,
                                  "created_at": _iso(doc.get("created_at") or utcnow())}
 
     async def set_document_keywords(self, doc_id: str, keywords: list[str], version: int = 0) -> None:
@@ -213,44 +297,128 @@ class MemoryStore(ChatStore):
             self._docs[doc_id]["keywords_version"] = version
 
     async def list_documents(self) -> list[dict]:
-        return sorted(deepcopy(list(self._docs.values())), key=lambda d: d["created_at"], reverse=True)
+        return sorted(deepcopy([d for d in self._docs.values() if _mine(d)]), key=lambda d: d["created_at"], reverse=True)
 
     async def get_document(self, doc_id: str) -> dict | None:
         doc = self._docs.get(doc_id)
-        return deepcopy(doc) if doc else None
+        return deepcopy(doc) if doc and _mine(doc) else None
 
     async def delete_document(self, doc_id: str) -> bool:
+        doc = self._docs.get(doc_id)
+        if not doc or not _mine(doc):
+            return False
         return self._docs.pop(doc_id, None) is not None
 
     async def delete_all_documents(self) -> int:
-        n = len(self._docs)
-        self._docs.clear()
+        ids = [k for k, d in self._docs.items() if _mine(d)]
+        for k in ids:
+            self._docs.pop(k, None)
+        return len(ids)
+
+    async def claim_local_data(self, user_id: str) -> int:
+        n = 0
+        for rows in (self._convs, self._docs, self._projects):
+            for row in rows.values():
+                if (row.get("owner_id") or LOCAL_USER) == LOCAL_USER:
+                    row["owner_id"] = user_id
+                    n += 1
         return n
+
+    # accounts
+    async def create_user(self, user: dict) -> dict | None:
+        async with self._lock:
+            email = user["email"].lower()
+            if any(u["email"] == email for u in self._users.values()):
+                return None
+            row = {"name": "", "is_admin": False, "email_verified_at": None, **user, "email": email,
+                   "created_at": utcnow()}
+            self._users[row["id"]] = row
+            return deepcopy(row)
+
+    async def get_user(self, user_id: str) -> dict | None:
+        u = self._users.get(user_id)
+        return deepcopy(u) if u else None
+
+    async def get_user_by_email(self, email: str) -> dict | None:
+        email = email.lower()
+        return deepcopy(next((u for u in self._users.values() if u["email"] == email), None))
+
+    async def count_users(self) -> int:
+        return len(self._users)
+
+    async def first_admin(self) -> dict | None:
+        admins = sorted((u for u in self._users.values() if u.get("is_admin")), key=lambda u: u["created_at"])
+        return deepcopy(admins[0]) if admins else None
+
+    async def update_user(self, user_id: str, **fields: Any) -> dict | None:
+        u = self._users.get(user_id)
+        if not u:
+            return None
+        u.update(fields)
+        return deepcopy(u)
+
+    async def create_session(self, token_hash: str, user_id: str, expires_at: datetime) -> None:
+        self._sessions[token_hash] = {"user_id": user_id, "expires_at": expires_at, "last_seen_at": utcnow()}
+
+    async def get_session(self, token_hash: str) -> dict | None:
+        s = self._sessions.get(token_hash)
+        return dict(s) if s else None
+
+    async def touch_session(self, token_hash: str, expires_at: datetime) -> None:
+        if token_hash in self._sessions:
+            self._sessions[token_hash].update(expires_at=expires_at, last_seen_at=utcnow())
+
+    async def delete_session(self, token_hash: str) -> None:
+        self._sessions.pop(token_hash, None)
+
+    async def delete_user_sessions(self, user_id: str) -> int:
+        ids = [k for k, s in self._sessions.items() if s["user_id"] == user_id]
+        for k in ids:
+            del self._sessions[k]
+        return len(ids)
+
+    async def create_token(self, token_hash: str, user_id: str, purpose: str, expires_at: datetime) -> None:
+        self._tokens[token_hash] = {"user_id": user_id, "purpose": purpose, "expires_at": expires_at}
+
+    async def consume_token(self, token_hash: str, purpose: str) -> str | None:
+        t = self._tokens.pop(token_hash, None)
+        if not t or t["purpose"] != purpose or t["expires_at"] <= utcnow():
+            return None
+        return t["user_id"]
+
+    async def delete_tokens(self, user_id: str, purpose: str) -> None:
+        for k in [k for k, t in self._tokens.items() if t["user_id"] == user_id and t["purpose"] == purpose]:
+            del self._tokens[k]
 
     def _project(self, p: dict) -> dict:
         return {
-            **{k: v for k, v in p.items() if k not in ("created_at", "updated_at")},
+            **{k: v for k, v in p.items() if k not in ("created_at", "updated_at", "owner_id")},
             "created_at": _iso(p["created_at"]),
             "updated_at": _iso(p["updated_at"]),
             "chat_count": sum(1 for c in self._convs.values() if c.get("project_id") == p["id"]),
             "document_count": sum(1 for d in self._docs.values() if d.get("project_id") == p["id"]),
         }
 
+    def _project_row(self, project_id: str) -> dict | None:
+        p = self._projects.get(project_id)
+        return p if p and _mine(p) else None
+
     async def create_project(self, project_id: str, name: str, instructions: str = "") -> dict:
         now = utcnow()
         self._projects[project_id] = {"id": project_id, "name": name, "instructions": instructions,
-                                      "created_at": now, "updated_at": now}
+                                      "created_at": now, "updated_at": now, "owner_id": current_user_id()}
         return self._project(self._projects[project_id])
 
     async def get_project(self, project_id: str) -> dict | None:
-        p = self._projects.get(project_id)
+        p = self._project_row(project_id)
         return self._project(p) if p else None
 
     async def list_projects(self) -> list[dict]:
-        return [self._project(p) for p in sorted(self._projects.values(), key=lambda p: p["updated_at"], reverse=True)]
+        mine = [p for p in self._projects.values() if _mine(p)]
+        return [self._project(p) for p in sorted(mine, key=lambda p: p["updated_at"], reverse=True)]
 
     async def update_project(self, project_id: str, name: str | None = None, instructions: str | None = None) -> dict | None:
-        p = self._projects.get(project_id)
+        p = self._project_row(project_id)
         if not p:
             return None
         if name is not None:
@@ -261,6 +429,8 @@ class MemoryStore(ChatStore):
         return self._project(p)
 
     async def delete_project(self, project_id: str) -> bool:
+        if not self._project_row(project_id):
+            return False
         return self._projects.pop(project_id, None) is not None
 
 
@@ -310,7 +480,48 @@ _SCHEMA = [
     # Added after 2.6: distinctive terms per document, for routing (services/doc_keywords.py).
     "ALTER TABLE chatbot_documents ADD COLUMN IF NOT EXISTS keywords JSONB NOT NULL DEFAULT '[]'::jsonb",
     "ALTER TABLE chatbot_documents ADD COLUMN IF NOT EXISTS keywords_version INTEGER NOT NULL DEFAULT 0",
+    # Accounts: every row has an owner. Rows from before accounts belong to 'local' until the first account claims them.
+    "ALTER TABLE chatbot_conversations ADD COLUMN IF NOT EXISTS owner_id TEXT NOT NULL DEFAULT 'local'",
+    "ALTER TABLE chatbot_documents ADD COLUMN IF NOT EXISTS owner_id TEXT NOT NULL DEFAULT 'local'",
+    "ALTER TABLE chatbot_projects ADD COLUMN IF NOT EXISTS owner_id TEXT NOT NULL DEFAULT 'local'",
+    "CREATE INDEX IF NOT EXISTS idx_chatbot_conversations_owner ON chatbot_conversations (owner_id, updated_at DESC)",
+    "CREATE INDEX IF NOT EXISTS idx_chatbot_documents_owner ON chatbot_documents (owner_id)",
+    "CREATE INDEX IF NOT EXISTS idx_chatbot_projects_owner ON chatbot_projects (owner_id)",
+    """
+    CREATE TABLE IF NOT EXISTS chatbot_users (
+        id                 TEXT PRIMARY KEY,
+        email              TEXT NOT NULL UNIQUE,
+        name               TEXT NOT NULL DEFAULT '',
+        password_hash      TEXT NOT NULL,
+        is_admin           BOOLEAN NOT NULL DEFAULT FALSE,
+        email_verified_at  TIMESTAMPTZ,
+        created_at         TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )""",
+    """
+    CREATE TABLE IF NOT EXISTS chatbot_sessions (
+        token_hash    TEXT PRIMARY KEY,
+        user_id       TEXT NOT NULL REFERENCES chatbot_users(id) ON DELETE CASCADE,
+        created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        last_seen_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        expires_at    TIMESTAMPTZ NOT NULL
+    )""",
+    "CREATE INDEX IF NOT EXISTS idx_chatbot_sessions_user ON chatbot_sessions (user_id)",
+    """
+    CREATE TABLE IF NOT EXISTS chatbot_auth_tokens (
+        token_hash  TEXT PRIMARY KEY,
+        user_id     TEXT NOT NULL REFERENCES chatbot_users(id) ON DELETE CASCADE,
+        purpose     TEXT NOT NULL,
+        created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        expires_at  TIMESTAMPTZ NOT NULL
+    )""",
 ]
+
+
+def _own(alias: str = "") -> tuple[str, tuple]:
+    """SQL condition and parameters limiting rows to the current user (none for ALL_USERS)."""
+    owner = owner_filter()
+    col = f"{alias}.owner_id" if alias else "owner_id"
+    return ("TRUE", ()) if owner is None else (f"{col} = %s", (owner,))
 
 
 class PostgresStore(ChatStore):
@@ -376,27 +587,35 @@ class PostgresStore(ChatStore):
             "project_id": row.get("project_id"),
         }
 
+    _CONV_SQL = """SELECT c.id, c.title, c.created_at, c.updated_at, c.project_id,
+                      (SELECT COUNT(*) FROM chatbot_messages m WHERE m.conversation_id = c.id) AS message_count,
+                      (SELECT m.metadata->>'route' FROM chatbot_messages m WHERE m.conversation_id = c.id
+                       AND m.role = 'assistant' ORDER BY m.created_at DESC LIMIT 1) AS last_route
+               FROM chatbot_conversations c"""
+
     async def create_conversation(self, conversation_id: str, title: str, project_id: str | None = None) -> dict:
         await self._fetch(
-            "INSERT INTO chatbot_conversations (id, title, project_id) VALUES (%s, %s, %s) ON CONFLICT (id) DO NOTHING",
-            (conversation_id, title, project_id),
+            "INSERT INTO chatbot_conversations (id, title, project_id, owner_id) VALUES (%s, %s, %s, %s) "
+            "ON CONFLICT (id) DO NOTHING",
+            (conversation_id, title, project_id, current_user_id()),
         )
         conv = await self.get_conversation(conversation_id)
-        assert conv is not None
+        if conv is None:  # the id was already taken by another user
+            raise ConversationTaken()
         return conv
 
     async def get_conversation(self, conversation_id: str) -> dict | None:
-        rows = await self._fetch(
-            """SELECT c.*, (SELECT COUNT(*) FROM chatbot_messages m WHERE m.conversation_id = c.id) AS message_count,
-                      (SELECT m.metadata->>'route' FROM chatbot_messages m WHERE m.conversation_id = c.id
-                       AND m.role = 'assistant' ORDER BY m.created_at DESC LIMIT 1) AS last_route
-               FROM chatbot_conversations c WHERE c.id = %s""",
-            (conversation_id,),
-        )
+        own, params = _own("c")
+        rows = await self._fetch(f"{self._CONV_SQL} WHERE c.id = %s AND {own}", (conversation_id, *params))
         return self._conv(rows[0]) if rows else None
 
+    async def conversation_owner(self, conversation_id: str) -> str | None:
+        rows = await self._fetch("SELECT owner_id FROM chatbot_conversations WHERE id = %s", (conversation_id,))
+        return rows[0]["owner_id"] if rows else None
+
     async def list_conversations(self, query: str | None = None, limit: int = 100, project: str | None = None) -> list[dict]:
-        where, params = [], []
+        own, own_params = _own("c")
+        where, params = [own], list(own_params)
         if project == NO_PROJECT:
             where.append("c.project_id IS NULL")
         elif project is not None:
@@ -408,34 +627,36 @@ class PostgresStore(ChatStore):
                          "WHERE m.conversation_id = c.id AND m.content ILIKE %s))")
             params += [like, like]
         rows = await self._fetch(
-            f"""SELECT c.*, (SELECT COUNT(*) FROM chatbot_messages m WHERE m.conversation_id = c.id) AS message_count,
-                      (SELECT m.metadata->>'route' FROM chatbot_messages m WHERE m.conversation_id = c.id
-                       AND m.role = 'assistant' ORDER BY m.created_at DESC LIMIT 1) AS last_route
-               FROM chatbot_conversations c {"WHERE " + " AND ".join(where) if where else ""}
-               ORDER BY c.updated_at DESC LIMIT %s""",
+            f"{self._CONV_SQL} WHERE {' AND '.join(where)} ORDER BY c.updated_at DESC LIMIT %s",
             (*params, limit),
         )
         return [self._conv(r) for r in rows]
 
     async def rename_conversation(self, conversation_id: str, title: str) -> bool:
+        own, params = _own()
         rows = await self._fetch(
-            "UPDATE chatbot_conversations SET title = %s, updated_at = NOW() WHERE id = %s RETURNING id",
-            (title, conversation_id),
+            f"UPDATE chatbot_conversations SET title = %s, updated_at = NOW() WHERE id = %s AND {own} RETURNING id",
+            (title, conversation_id, *params),
         )
         return bool(rows)
 
     async def delete_conversation(self, conversation_id: str) -> bool:
-        rows = await self._fetch("DELETE FROM chatbot_conversations WHERE id = %s RETURNING id", (conversation_id,))
+        own, params = _own()
+        rows = await self._fetch(f"DELETE FROM chatbot_conversations WHERE id = %s AND {own} RETURNING id",
+                                 (conversation_id, *params))
         return bool(rows)
 
     async def delete_all_conversations(self) -> int:
-        rows = await self._fetch("DELETE FROM chatbot_conversations RETURNING id")
+        own, params = _own()
+        rows = await self._fetch(f"DELETE FROM chatbot_conversations WHERE {own} RETURNING id", params)
         return len(rows)
 
     async def get_messages(self, conversation_id: str) -> list[dict]:
+        own, params = _own("c")
         rows = await self._fetch(
-            "SELECT * FROM chatbot_messages WHERE conversation_id = %s ORDER BY created_at ASC",
-            (conversation_id,),
+            f"""SELECT m.* FROM chatbot_messages m JOIN chatbot_conversations c ON c.id = m.conversation_id
+                WHERE m.conversation_id = %s AND {own} ORDER BY m.created_at ASC""",
+            (conversation_id, *params),
         )
         return [{**r, "created_at": _iso(r["created_at"]), "metadata": r.get("metadata") or {}} for r in rows]
 
@@ -452,29 +673,40 @@ class PostgresStore(ChatStore):
         return {**row, "created_at": _iso(row["created_at"])}
 
     async def delete_last_assistant(self, conversation_id: str) -> None:
+        own, params = _own("c")
         await self._fetch(
-            """DELETE FROM chatbot_messages WHERE id = (
-                   SELECT id FROM chatbot_messages WHERE conversation_id = %s
-                   ORDER BY created_at DESC LIMIT 1)
+            f"""DELETE FROM chatbot_messages WHERE id = (
+                   SELECT m.id FROM chatbot_messages m JOIN chatbot_conversations c ON c.id = m.conversation_id
+                   WHERE m.conversation_id = %s AND {own}
+                   ORDER BY m.created_at DESC LIMIT 1)
                AND role = 'assistant'""",
-            (conversation_id,),
+            (conversation_id, *params),
         )
 
     async def stats(self) -> dict:
+        own, params = _own()
+        own_c, params_c = _own("c")
         rows = await self._fetch(
-            """SELECT (SELECT COUNT(*) FROM chatbot_conversations) AS conversations,
-                      (SELECT COUNT(*) FROM chatbot_messages) AS messages,
-                      (SELECT COUNT(*) FROM chatbot_documents) AS documents"""
+            f"""SELECT (SELECT COUNT(*) FROM chatbot_conversations WHERE {own}) AS conversations,
+                      (SELECT COUNT(*) FROM chatbot_messages m JOIN chatbot_conversations c
+                       ON c.id = m.conversation_id WHERE {own_c}) AS messages,
+                      (SELECT COUNT(*) FROM chatbot_documents WHERE {own}) AS documents""",
+            (*params, *params_c, *params),
         )
         return {k: int(v) for k, v in rows[0].items()}
+
+    @staticmethod
+    def _doc(row: dict) -> dict:
+        return {**row, "created_at": _iso(row["created_at"])}
 
     async def add_document(self, doc: dict) -> None:
         await self._fetch(
             """INSERT INTO chatbot_documents (id, name, file_type, size_bytes, chunks, chunk_ids, project_id, keywords,
-                                              keywords_version)
-               VALUES (%s, %s, %s, %s, %s, %s::jsonb, %s, %s::jsonb, %s)""",
+                                              keywords_version, owner_id)
+               VALUES (%s, %s, %s, %s, %s, %s::jsonb, %s, %s::jsonb, %s, %s)""",
             (doc["id"], doc["name"], doc["file_type"], doc["size_bytes"], doc["chunks"], json.dumps(doc["chunk_ids"]),
-             doc.get("project_id"), json.dumps(doc.get("keywords") or []), int(doc.get("keywords_version") or 0)),
+             doc.get("project_id"), json.dumps(doc.get("keywords") or []), int(doc.get("keywords_version") or 0),
+             doc.get("owner_id") or current_user_id()),
         )
 
     async def set_document_keywords(self, doc_id: str, keywords: list[str], version: int = 0) -> None:
@@ -482,20 +714,102 @@ class PostgresStore(ChatStore):
                           (json.dumps(list(keywords)), version, doc_id))
 
     async def list_documents(self) -> list[dict]:
-        rows = await self._fetch("SELECT * FROM chatbot_documents ORDER BY created_at DESC")
-        return [{**r, "created_at": _iso(r["created_at"])} for r in rows]
+        own, params = _own()
+        rows = await self._fetch(f"SELECT * FROM chatbot_documents WHERE {own} ORDER BY created_at DESC", params)
+        return [self._doc(r) for r in rows]
 
     async def get_document(self, doc_id: str) -> dict | None:
-        rows = await self._fetch("SELECT * FROM chatbot_documents WHERE id = %s", (doc_id,))
-        return {**rows[0], "created_at": _iso(rows[0]["created_at"])} if rows else None
+        own, params = _own()
+        rows = await self._fetch(f"SELECT * FROM chatbot_documents WHERE id = %s AND {own}", (doc_id, *params))
+        return self._doc(rows[0]) if rows else None
 
     async def delete_document(self, doc_id: str) -> bool:
-        rows = await self._fetch("DELETE FROM chatbot_documents WHERE id = %s RETURNING id", (doc_id,))
+        own, params = _own()
+        rows = await self._fetch(f"DELETE FROM chatbot_documents WHERE id = %s AND {own} RETURNING id", (doc_id, *params))
         return bool(rows)
 
     async def delete_all_documents(self) -> int:
-        rows = await self._fetch("DELETE FROM chatbot_documents RETURNING id")
+        own, params = _own()
+        rows = await self._fetch(f"DELETE FROM chatbot_documents WHERE {own} RETURNING id", params)
         return len(rows)
+
+    async def claim_local_data(self, user_id: str) -> int:
+        n = 0
+        for table in ("chatbot_conversations", "chatbot_documents", "chatbot_projects"):
+            rows = await self._fetch(f"UPDATE {table} SET owner_id = %s WHERE owner_id = %s RETURNING id",
+                                     (user_id, LOCAL_USER))
+            n += len(rows)
+        return n
+
+    # accounts
+    async def create_user(self, user: dict) -> dict | None:
+        rows = await self._fetch(
+            """INSERT INTO chatbot_users (id, email, name, password_hash, is_admin, email_verified_at)
+               VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (email) DO NOTHING RETURNING *""",
+            (user["id"], user["email"].lower(), user.get("name") or "", user["password_hash"],
+             bool(user.get("is_admin")), user.get("email_verified_at")),
+        )
+        return rows[0] if rows else None
+
+    async def get_user(self, user_id: str) -> dict | None:
+        rows = await self._fetch("SELECT * FROM chatbot_users WHERE id = %s", (user_id,))
+        return rows[0] if rows else None
+
+    async def get_user_by_email(self, email: str) -> dict | None:
+        rows = await self._fetch("SELECT * FROM chatbot_users WHERE email = %s", (email.lower(),))
+        return rows[0] if rows else None
+
+    async def count_users(self) -> int:
+        rows = await self._fetch("SELECT COUNT(*) AS n FROM chatbot_users")
+        return int(rows[0]["n"])
+
+    async def first_admin(self) -> dict | None:
+        rows = await self._fetch("SELECT * FROM chatbot_users WHERE is_admin ORDER BY created_at LIMIT 1")
+        return rows[0] if rows else None
+
+    _USER_FIELDS = ("name", "password_hash", "is_admin", "email_verified_at")
+
+    async def update_user(self, user_id: str, **fields: Any) -> dict | None:
+        cols = [k for k in fields if k in self._USER_FIELDS]
+        if not cols:
+            return await self.get_user(user_id)
+        sets = ", ".join(f"{c} = %s" for c in cols)
+        rows = await self._fetch(f"UPDATE chatbot_users SET {sets} WHERE id = %s RETURNING *",
+                                 (*(fields[c] for c in cols), user_id))
+        return rows[0] if rows else None
+
+    async def create_session(self, token_hash: str, user_id: str, expires_at: datetime) -> None:
+        await self._fetch("INSERT INTO chatbot_sessions (token_hash, user_id, expires_at) VALUES (%s, %s, %s)",
+                          (token_hash, user_id, expires_at))
+
+    async def get_session(self, token_hash: str) -> dict | None:
+        rows = await self._fetch("SELECT user_id, expires_at, last_seen_at FROM chatbot_sessions WHERE token_hash = %s",
+                                 (token_hash,))
+        return rows[0] if rows else None
+
+    async def touch_session(self, token_hash: str, expires_at: datetime) -> None:
+        await self._fetch("UPDATE chatbot_sessions SET expires_at = %s, last_seen_at = NOW() WHERE token_hash = %s",
+                          (expires_at, token_hash))
+
+    async def delete_session(self, token_hash: str) -> None:
+        await self._fetch("DELETE FROM chatbot_sessions WHERE token_hash = %s", (token_hash,))
+
+    async def delete_user_sessions(self, user_id: str) -> int:
+        return len(await self._fetch("DELETE FROM chatbot_sessions WHERE user_id = %s RETURNING token_hash", (user_id,)))
+
+    async def create_token(self, token_hash: str, user_id: str, purpose: str, expires_at: datetime) -> None:
+        await self._fetch("INSERT INTO chatbot_auth_tokens (token_hash, user_id, purpose, expires_at) VALUES (%s, %s, %s, %s)",
+                          (token_hash, user_id, purpose, expires_at))
+
+    async def consume_token(self, token_hash: str, purpose: str) -> str | None:
+        rows = await self._fetch(
+            "DELETE FROM chatbot_auth_tokens WHERE token_hash = %s AND purpose = %s AND expires_at > NOW() RETURNING user_id",
+            (token_hash, purpose),
+        )
+        return rows[0]["user_id"] if rows else None
+
+    async def delete_tokens(self, user_id: str, purpose: str) -> None:
+        await self._fetch("DELETE FROM chatbot_auth_tokens WHERE user_id = %s AND purpose = %s", (user_id, purpose))
 
     # projects
     @staticmethod
@@ -512,29 +826,35 @@ class PostgresStore(ChatStore):
         FROM chatbot_projects p"""
 
     async def create_project(self, project_id: str, name: str, instructions: str = "") -> dict:
-        await self._fetch("INSERT INTO chatbot_projects (id, name, instructions) VALUES (%s, %s, %s)",
-                          (project_id, name, instructions))
+        await self._fetch("INSERT INTO chatbot_projects (id, name, instructions, owner_id) VALUES (%s, %s, %s, %s)",
+                          (project_id, name, instructions, current_user_id()))
         project = await self.get_project(project_id)
         assert project is not None
         return project
 
     async def get_project(self, project_id: str) -> dict | None:
-        rows = await self._fetch(self._PROJECT_SQL + " WHERE p.id = %s", (project_id,))
+        own, params = _own("p")
+        rows = await self._fetch(f"{self._PROJECT_SQL} WHERE p.id = %s AND {own}", (project_id, *params))
         return self._project_row(rows[0]) if rows else None
 
     async def list_projects(self) -> list[dict]:
-        return [self._project_row(r) for r in await self._fetch(self._PROJECT_SQL + " ORDER BY p.updated_at DESC")]
+        own, params = _own("p")
+        rows = await self._fetch(f"{self._PROJECT_SQL} WHERE {own} ORDER BY p.updated_at DESC", params)
+        return [self._project_row(r) for r in rows]
 
     async def update_project(self, project_id: str, name: str | None = None, instructions: str | None = None) -> dict | None:
+        own, params = _own()
         rows = await self._fetch(
-            """UPDATE chatbot_projects SET name = COALESCE(%s, name), instructions = COALESCE(%s, instructions),
-               updated_at = NOW() WHERE id = %s RETURNING id""",
-            (name, instructions, project_id),
+            f"""UPDATE chatbot_projects SET name = COALESCE(%s, name), instructions = COALESCE(%s, instructions),
+               updated_at = NOW() WHERE id = %s AND {own} RETURNING id""",
+            (name, instructions, project_id, *params),
         )
         return await self.get_project(project_id) if rows else None
 
     async def delete_project(self, project_id: str) -> bool:
-        return bool(await self._fetch("DELETE FROM chatbot_projects WHERE id = %s RETURNING id", (project_id,)))
+        own, params = _own()
+        return bool(await self._fetch(f"DELETE FROM chatbot_projects WHERE id = %s AND {own} RETURNING id",
+                                      (project_id, *params)))
 
 
 # ─── singleton ──────────────────────────────────────────────────────────────

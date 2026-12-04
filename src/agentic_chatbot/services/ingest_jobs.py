@@ -24,6 +24,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
+from agentic_chatbot.core.tenancy import current_user_id, owner_filter
 from agentic_chatbot.exception.exception import CustomException
 
 logger = logging.getLogger(__name__)
@@ -43,6 +44,7 @@ class IngestJob:
     total: int = 0                # passages in the file (known once it's parsed)
     error: str | None = None
     document: dict[str, Any] | None = None
+    owner_id: str = field(default_factory=current_user_id)  # only its owner can see the job
     created_at: float = field(default_factory=time.time)
     updated_at: float = field(default_factory=time.time)
 
@@ -57,6 +59,7 @@ class IngestJob:
 
     def public(self) -> dict[str, Any]:
         data = asdict(self)
+        data.pop("owner_id", None)
         data["percent"] = self.percent
         return data
 
@@ -96,7 +99,9 @@ class IngestJobs:
         return job
 
     def get(self, job_id: str) -> IngestJob | None:
-        return self._jobs.get(job_id)
+        job = self._jobs.get(job_id)
+        owner = owner_filter()
+        return job if job and (owner is None or job.owner_id == owner) else None
 
     async def wait(self, job_id: str, timeout: float = 30.0) -> IngestJob | None:
         """Wait for a job to finish (tests and scripts)."""

@@ -8,14 +8,15 @@ from collections.abc import AsyncIterator
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import StreamingResponse
 
+from agentic_chatbot.api.auth import authenticate
 from agentic_chatbot.api.schemas import ApproveRequest, ChatRequest, ChatResponse
-from agentic_chatbot.api.security import rate_limit, require_api_key
+from agentic_chatbot.api.security import rate_limit
 from agentic_chatbot.core.context import get_request_id
 from agentic_chatbot.services import connections
 from agentic_chatbot.services.chat_service import ChatTurn, TurnError, prepare_resume, prepare_turn
 from agentic_chatbot.services.store import get_store
 
-router = APIRouter(tags=["chat"], dependencies=[Depends(require_api_key)])
+router = APIRouter(tags=["chat"], dependencies=[Depends(authenticate)])
 
 
 def _pipeline(request: Request):

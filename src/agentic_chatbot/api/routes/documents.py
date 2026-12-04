@@ -20,6 +20,7 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
 
+from agentic_chatbot.api.auth import authenticate
 from agentic_chatbot.api.schemas import (
     DocumentOut,
     IngestJobOut,
@@ -30,7 +31,7 @@ from agentic_chatbot.api.schemas import (
     UploadResponse,
     UploadResult,
 )
-from agentic_chatbot.api.security import rate_limit, require_api_key
+from agentic_chatbot.api.security import rate_limit
 from agentic_chatbot.core.scope import build_scope, use_scope
 from agentic_chatbot.core.settings import get_settings
 from agentic_chatbot.exception.exception import CustomException
@@ -41,7 +42,7 @@ from agentic_chatbot.services.store import NO_PROJECT, get_store
 from agentic_chatbot.utils.document_loader import SUPPORTED_EXTENSIONS, safe_filename
 
 logger = logging.getLogger(__name__)
-router = APIRouter(prefix="/api", tags=["documents"], dependencies=[Depends(require_api_key)])
+router = APIRouter(prefix="/api", tags=["documents"], dependencies=[Depends(authenticate)])
 
 MAX_FILES_PER_UPLOAD = 50
 

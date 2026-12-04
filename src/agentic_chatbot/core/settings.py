@@ -155,6 +155,21 @@ class Settings(BaseSettings):
     max_message_chars: int = 16000
     serve_frontend: bool = True
 
+    # Accounts (api/auth.py). Unset = on in production, off in development (one local user, as before).
+    auth_enabled: bool | None = None
+    auth_signup_open: bool = True            # anyone can create an account
+    auth_require_email_verification: bool = True
+    auth_session_days: int = 30              # a session ends after this many days without use
+    auth_rate_limit_per_minute: int = 10     # sign-in, sign-up and reset attempts per IP
+    public_url: str = ""                     # base URL in emailed links; empty: taken from the request
+    # Email for verification and password-reset links. Without SMTP_HOST they're written to the log (development).
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_username: str = ""
+    smtp_password: str = ""
+    smtp_starttls: bool = True
+    email_from: str = ""
+
     # Features
     enable_mcp: bool = True
     # Adding local (stdio) MCP servers from the Connections panel runs a command on this machine.
@@ -166,7 +181,7 @@ class Settings(BaseSettings):
     log_format: str = ""  # "json" | "text"; default depends on environment
     log_file: str = ""
 
-    @field_validator("db_uri", "vector_db_uri", "llm_provider", "allow_ui_stdio", mode="before")
+    @field_validator("db_uri", "vector_db_uri", "llm_provider", "allow_ui_stdio", "auth_enabled", mode="before")
     @classmethod
     def _blank_to_none(cls, v: Any) -> Any:
         return None if isinstance(v, str) and not v.strip() else v
@@ -174,6 +189,10 @@ class Settings(BaseSettings):
     @property
     def is_production(self) -> bool:
         return self.environment.lower() == "production"
+
+    @property
+    def accounts_enabled(self) -> bool:
+        return self.auth_enabled if self.auth_enabled is not None else self.is_production
 
     @property
     def ui_stdio_allowed(self) -> bool:

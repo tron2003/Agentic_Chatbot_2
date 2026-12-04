@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 
-from agentic_chatbot.api.security import require_api_key
+from agentic_chatbot.api.auth import authenticate, authenticate_if_accounts, require_admin
 from agentic_chatbot.components.embedding_runtime import status as embedding_status
 from agentic_chatbot.components.llm_loader import describe_llm
 from agentic_chatbot.components.reranker import describe as describe_reranker
@@ -58,7 +58,7 @@ async def ready(request: Request):
     return JSONResponse(body, status_code=200 if all(checks.values()) else 503)
 
 
-@router.get("/api/health/services", dependencies=[Depends(require_api_key)])
+@router.get("/api/health/services", dependencies=[Depends(authenticate), Depends(require_admin)])
 async def health_services(deep: bool = False):
     """Every service the backend needs (the same checks as ``python run.py --check``).
     ``?deep=true`` also calls each model once. 503 when a required service is down."""
@@ -67,7 +67,7 @@ async def health_services(deep: bool = False):
     return JSONResponse(body, status_code=503 if body["status"] == "fail" else 200)
 
 
-@router.get("/api/meta")
+@router.get("/api/meta", dependencies=[Depends(authenticate_if_accounts)])
 async def meta(request: Request):
     """What this deployment can do; used by the UI. Contains no secrets."""
     settings = get_settings()
@@ -82,6 +82,7 @@ async def meta(request: Request):
         "llm_ready": llm["configured"],
         "llm_error": llm["error"],
         "auth_required": bool(settings.api_key_set),
+        "accounts": settings.accounts_enabled,
         "web_search": web_search_available(),
         "web_search_provider": web_search_provider_label(),
         "tools": [t.name for t in get_agent_tools()],
@@ -104,7 +105,7 @@ async def meta(request: Request):
     }
 
 
-@router.get("/api/integrations", dependencies=[Depends(require_api_key)])
+@router.get("/api/integrations", dependencies=[Depends(authenticate), Depends(require_admin)])
 async def integrations(refresh: bool = False):
     """Status of optional integrations. ``?refresh=true`` re-checks external agents."""
     if refresh:

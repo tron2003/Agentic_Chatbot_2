@@ -17,7 +17,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 
-from agentic_chatbot.api.security import require_api_key
+from agentic_chatbot.api.auth import authenticate, require_admin
 from agentic_chatbot.core.settings import get_settings
 from agentic_chatbot.mcp.mcp_manager import ServerState, mcp_manager
 from agentic_chatbot.services import connections
@@ -25,7 +25,7 @@ from agentic_chatbot.services.connections import ServerIn, mask, unmask
 from agentic_chatbot.services.tool_policy import approvals_on, describe_tool, server_of
 from agentic_chatbot.tools.mcp_tools import all_agent_tools
 
-router = APIRouter(prefix="/api/connections", tags=["connections"], dependencies=[Depends(require_api_key)])
+router = APIRouter(prefix="/api/connections", tags=["connections"], dependencies=[Depends(authenticate)])
 
 STDIO_OFF = (
     "Adding local (command) servers from the app is turned off on this server, because they run a program here. "
@@ -98,7 +98,7 @@ async def list_connections():
     }
 
 
-@router.post("/test")
+@router.post("/test", dependencies=[Depends(require_admin)])
 async def test_connection(body: ServerIn):
     """Connect once and list the tools, without saving anything."""
     _check_stdio(body)
@@ -107,7 +107,7 @@ async def test_connection(body: ServerIn):
             "tools": [describe_tool(t, connections.tool_settings()) for t in state.tools]}
 
 
-@router.post("", status_code=status.HTTP_201_CREATED)
+@router.post("", status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_admin)])
 async def add_connection(body: ServerIn):
     """Save a server and connect it. It's saved even if the first connection fails, so it can be fixed."""
     _check_stdio(body)
@@ -120,14 +120,14 @@ async def add_connection(body: ServerIn):
     return _server(body.name)
 
 
-@router.put("/tools")
+@router.put("/tools", dependencies=[Depends(require_admin)])
 async def set_tool(body: ToolSettingIn):
     """Always allow (auto), Ask first (ask) or Off for one tool. Declared before /{name}, which would match it."""
     connections.set_tool_setting(body.key, body.setting)
     return {"key": body.key, "setting": body.setting}
 
 
-@router.put("/{name}")
+@router.put("/{name}", dependencies=[Depends(require_admin)])
 async def update_connection(name: str, body: ServerIn):
     conf = mcp_manager.configured().get(name)
     if conf is None:
@@ -148,7 +148,7 @@ async def update_connection(name: str, body: ServerIn):
     return _server(name)
 
 
-@router.patch("/{name}")
+@router.patch("/{name}", dependencies=[Depends(require_admin)])
 async def switch_connection(name: str, body: EnabledIn):
     conf = mcp_manager.configured().get(name)
     if conf is None:
@@ -163,7 +163,7 @@ async def switch_connection(name: str, body: EnabledIn):
     return _server(name)
 
 
-@router.delete("/{name}")
+@router.delete("/{name}", dependencies=[Depends(require_admin)])
 async def delete_connection(name: str):
     conf = mcp_manager.configured().get(name)
     if conf is None:
@@ -179,7 +179,7 @@ async def delete_connection(name: str):
     return {"deleted": name}
 
 
-@router.post("/{name}/reconnect")
+@router.post("/{name}/reconnect", dependencies=[Depends(require_admin)])
 async def reconnect(name: str):
     if name not in mcp_manager.configured():
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"There's no server called '{name}'.")

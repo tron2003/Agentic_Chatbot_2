@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, status
 
+from agentic_chatbot.api.auth import authenticate
 from agentic_chatbot.api.schemas import MemoryIn, MemoryList, MemoryOut
-from agentic_chatbot.api.security import require_api_key
 from agentic_chatbot.services.long_term_memory import (
     add_memory,
     clear_memories,
@@ -17,7 +17,7 @@ from agentic_chatbot.services.long_term_memory import (
     memory_backend,
 )
 
-router = APIRouter(prefix="/api/memory", tags=["memory"], dependencies=[Depends(require_api_key)])
+router = APIRouter(prefix="/api/memory", tags=["memory"], dependencies=[Depends(authenticate)])
 
 
 def _store():

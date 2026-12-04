@@ -22,7 +22,9 @@ from typing import Any
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
+from agentic_chatbot.api.auth import service_principal
 from agentic_chatbot.core.settings import get_settings
+from agentic_chatbot.core.tenancy import set_principal
 from agentic_chatbot.integrations.config import McpServerConfig
 from agentic_chatbot.services.chat_service import TurnError, prepare_turn
 from agentic_chatbot.services.knowledge_base import get_knowledge_base
@@ -63,6 +65,7 @@ def build_mcp_server(get_pipeline: Callable[[], Any], cfg: McpServerConfig):
         )
     )
     async def ask(question: str, conversation_id: str | None = None) -> dict[str, Any]:
+        set_principal(await service_principal("mcp"))  # MCP clients act as the admin account
         pipeline = get_pipeline()
         if pipeline is None:
             return {"error": f"{app} is still starting."}
@@ -86,6 +89,7 @@ def build_mcp_server(get_pipeline: Callable[[], Any], cfg: McpServerConfig):
 
     @mcp.tool(description="Search the user's document library and return the most relevant passages.")
     async def search_documents(query: str, limit: int = 5) -> list[dict[str, Any]]:
+        set_principal(await service_principal("mcp"))
         docs = await get_knowledge_base().search(query)
         return [
             {"document": d.metadata.get("source_name"), "page": d.metadata.get("page"), "text": d.page_content}
@@ -94,6 +98,7 @@ def build_mcp_server(get_pipeline: Callable[[], Any], cfg: McpServerConfig):
 
     @mcp.tool(description="List the documents in the user's library.")
     async def list_documents() -> list[dict[str, Any]]:
+        set_principal(await service_principal("mcp"))
         return [{"id": d["id"], "name": d["name"], "passages": d["chunks"]} for d in await get_store().list_documents()]
 
     return mcp
@@ -108,6 +113,13 @@ class _RequireKey:
 
     async def __call__(self, scope, receive, send):
         keys = self.cfg.key_set()
+        if not keys and scope["type"] == "http" and get_settings().accounts_enabled:
+            # With accounts on, an open MCP endpoint would let anyone use the admin's chats and files.
+            response = JSONResponse(
+                {"error": {"code": "HTTP_401", "message": "Set an API key for the MCP server to use it while accounts are on."}},
+                status_code=401, headers={"WWW-Authenticate": "Bearer"},
+            )
+            return await response(scope, receive, send)
         if keys and scope["type"] == "http":
             headers = dict(scope.get("headers") or [])
             auth = headers.get(b"authorization", b"").decode("latin-1")

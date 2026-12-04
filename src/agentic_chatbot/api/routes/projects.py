@@ -17,14 +17,14 @@ import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 
+from agentic_chatbot.api.auth import authenticate
 from agentic_chatbot.api.routes.history import _forget_thread
 from agentic_chatbot.api.schemas import ProjectIn, ProjectOut, ProjectPatch
-from agentic_chatbot.api.security import require_api_key
 from agentic_chatbot.services.knowledge_base import get_knowledge_base
 from agentic_chatbot.services.store import get_store
 
 logger = logging.getLogger(__name__)
-router = APIRouter(prefix="/api/projects", tags=["projects"], dependencies=[Depends(require_api_key)])
+router = APIRouter(prefix="/api/projects", tags=["projects"], dependencies=[Depends(authenticate)])
 
 
 async def _project_or_404(project_id: str) -> dict:

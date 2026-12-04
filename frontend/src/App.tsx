@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { AuthGate } from '@/components/AuthGate';
 import { ChatView } from '@/components/ChatView';
 import { ConnectionsPanel } from '@/components/ConnectionsPanel';
 import { LibraryPanel } from '@/components/LibraryPanel';
@@ -94,8 +95,10 @@ function Shell() {
 
 export default function App() {
   return (
-    <ChatProvider>
-      <Shell />
-    </ChatProvider>
+    <AuthGate>
+      <ChatProvider>
+        <Shell />
+      </ChatProvider>
+    </AuthGate>
   );
 }

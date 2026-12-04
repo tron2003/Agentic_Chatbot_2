@@ -65,7 +65,18 @@ Table names are prefixed `chatbot_`, so they can't collide with the `chat_histor
 
 ## Security
 
-- Optional bearer/`X-API-Key` auth on all `/api` routes (`API_KEYS`), constant-time comparison. Probes (`/health`, `/ready`) stay open.
+- Accounts (`AUTH_ENABLED`; `services/auth.py`, `api/auth.py`, `api/routes/auth.py`):
+  - Passwords are hashed with scrypt.
+  - A session is a random token in an httpOnly, SameSite=Lax cookie; only its SHA-256 is stored, so sessions can be revoked.
+  - Confirm-email and reset links carry one-time tokens, also stored hashed.
+  - Sign-in attempts are rate limited per IP. Sign-in and "forgot password" answer alike whether or not the email has an account.
+  - Cookie requests that change something must come from this site (Origin check).
+- Tenancy (`core/tenancy.py`):
+  - The auth dependency sets the current user in a context variable, which LangGraph tasks, upload jobs and worker threads inherit.
+  - The chat store filters every conversation, message, document and project query by owner, and refuses a new conversation whose id belongs to someone else.
+  - The knowledge base limits search and document lists to the user's files. Long-term memory uses the user's namespace, and upload jobs are visible only to their owner.
+  - `tests/test_accounts.py` checks that user B gets 404 or an empty list for each of user A's resources. Run it against Postgres with `TEST_PG_URI`.
+- Optional bearer/`X-API-Key` auth on all `/api` routes (`API_KEYS`), constant-time comparison; with accounts on, a key acts as the first admin. Probes (`/health`, `/ready`) stay open.
 - Sliding-window rate limit per key or IP on chat and upload endpoints. It's in-process, so add a shared limiter at the proxy for strict global limits.
 - Upload names are sanitised (no path traversal), types are allow-listed, size is enforced while streaming to disk, and temp files are always removed.
 - `read_pdf` only reads inside `workspace/`. The calculator evaluates an AST allow-list, never `eval`.

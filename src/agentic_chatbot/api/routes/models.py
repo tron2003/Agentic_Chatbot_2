@@ -7,13 +7,13 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 
-from agentic_chatbot.api.security import require_api_key
+from agentic_chatbot.api.auth import authenticate, require_admin
 from agentic_chatbot.components.llm_loader import build_llm, describe_llm, reset_llm_cache
 from agentic_chatbot.exception.exception import LLMConfigError
 from agentic_chatbot.services.model_catalog import catalog
 from agentic_chatbot.services.model_selection import clear_selection, save_selection
 
-router = APIRouter(prefix="/api", tags=["models"], dependencies=[Depends(require_api_key)])
+router = APIRouter(prefix="/api", tags=["models"], dependencies=[Depends(authenticate)])
 
 Provider = Literal["openrouter", "ollama", "claude", "openai", "local", "demo"]
 
@@ -45,7 +45,7 @@ async def list_models(refresh: bool = False):
     return {"current": _current(), "providers": await catalog(refresh)}
 
 
-@router.put("/models")
+@router.put("/models", dependencies=[Depends(require_admin)])
 async def choose_models(body: ModelSelectionIn):
     """Save the model choice. It overrides LLM_PROVIDER in .env until reset."""
     choices = [("main", body.main), *([("router", body.router)] if body.router else [])]
@@ -62,7 +62,7 @@ async def choose_models(body: ModelSelectionIn):
     return _current()
 
 
-@router.delete("/models")
+@router.delete("/models", dependencies=[Depends(require_admin)])
 async def reset_models():
     """Forget the UI choice and go back to LLM_PROVIDER and the models in .env / config.yaml."""
     clear_selection()

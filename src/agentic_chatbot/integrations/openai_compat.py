@@ -38,8 +38,11 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
 from pydantic import BaseModel, ConfigDict, Field
 
+from agentic_chatbot.api.auth import service_principal
 from agentic_chatbot.api.security import rate_limit
 from agentic_chatbot.core.context import get_request_id
+from agentic_chatbot.core.settings import get_settings
+from agentic_chatbot.core.tenancy import set_principal
 from agentic_chatbot.integrations.config import get_integrations
 from agentic_chatbot.services.chat_service import TurnError, _spawn, prepare_turn, public_error
 from agentic_chatbot.services.store import get_store
@@ -49,12 +52,18 @@ logger = logging.getLogger(__name__)
 
 async def require_openai_key(request: Request) -> None:
     keys = get_integrations().openai_api.key_set()
-    if not keys:
-        return
-    auth = request.headers.get("authorization", "")
-    presented = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
-    if not any(hmac.compare_digest(presented, k) for k in keys):
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid API key.", headers={"WWW-Authenticate": "Bearer"})
+    if keys:
+        auth = request.headers.get("authorization", "")
+        presented = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
+        if not any(hmac.compare_digest(presented, k) for k in keys):
+            raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid API key.", headers={"WWW-Authenticate": "Bearer"})
+    elif get_settings().accounts_enabled:
+        # With accounts on, an open /v1 endpoint would let anyone use the admin's chats and files.
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Set an API key for the OpenAI-compatible API "
+                            "(integrations.yaml) to use it while accounts are on.", headers={"WWW-Authenticate": "Bearer"})
+    principal = await service_principal("openai")  # API clients act as the admin account
+    set_principal(principal)
+    request.state.principal = principal
 
 
 router = APIRouter(prefix="/v1", tags=["openai-compatible"], dependencies=[Depends(require_openai_key)])

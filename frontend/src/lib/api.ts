@@ -18,6 +18,7 @@ import type {
   ToolSetting,
   UploadJobsResponse,
   UploadResponse,
+  Usage,
 } from './types';
 
 /** Empty in production (same origin as the API); set VITE_API_URL to call a separate host. */
@@ -154,6 +155,7 @@ export const api = {
   addMemory: (content: string) => request<MemoryItem>('/api/memory', { method: 'POST', body: JSON.stringify({ content }) }),
   removeMemory: (id: string) => request<void>(`/api/memory/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   clearMemories: () => request<{ deleted: number }>('/api/memory?confirm=true', { method: 'DELETE' }),
+  usage: () => request<Usage>('/api/usage'),
   connections: () => request<ConnectionsInfo>('/api/connections'),
   testConnection: (draft: ServerDraft) =>
     request<{ status: ConnectionServer['status']; detail: string; tools: ConnectionTool[] }>('/api/connections/test', {

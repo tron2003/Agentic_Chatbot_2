@@ -23,7 +23,7 @@ import json
 import logging
 from abc import ABC, abstractmethod
 from copy import deepcopy
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any
 
 from agentic_chatbot.core.db import check_postgres, unreachable_hint
@@ -150,6 +150,17 @@ class ChatStore(ABC):
     @abstractmethod
     async def delete_project(self, project_id: str) -> bool: ...
 
+    # usage (services/quotas.py): one row per user per UTC day
+    @abstractmethod
+    async def get_usage(self, user_id: str, day: date) -> dict: ...
+    @abstractmethod
+    async def add_usage(self, user_id: str, day: date, *, messages: int = 0, tokens: int = 0,
+                        upload_bytes: int = 0) -> dict: ...
+
+
+def _usage_row(messages: int = 0, tokens: int = 0, upload_bytes: int = 0) -> dict:
+    return {"messages": int(messages), "tokens": int(tokens), "upload_bytes": int(upload_bytes)}
+
 
 # ─── In-memory ──────────────────────────────────────────────────────────────
 
@@ -171,6 +182,7 @@ class MemoryStore(ChatStore):
         self._users: dict[str, dict] = {}
         self._sessions: dict[str, dict] = {}
         self._tokens: dict[str, dict] = {}
+        self._usage: dict[tuple[str, date], dict] = {}
         self._lock = asyncio.Lock()
 
     def _conv_row(self, conversation_id: str) -> dict | None:
@@ -433,6 +445,17 @@ class MemoryStore(ChatStore):
             return False
         return self._projects.pop(project_id, None) is not None
 
+    async def get_usage(self, user_id: str, day: date) -> dict:
+        return dict(self._usage.get((user_id, day)) or _usage_row())
+
+    async def add_usage(self, user_id: str, day: date, *, messages: int = 0, tokens: int = 0,
+                        upload_bytes: int = 0) -> dict:
+        row = self._usage.setdefault((user_id, day), _usage_row())
+        row["messages"] += int(messages)
+        row["tokens"] += int(tokens)
+        row["upload_bytes"] += int(upload_bytes)
+        return dict(row)
+
 
 # ─── Postgres ───────────────────────────────────────────────────────────────
 
@@ -513,6 +536,16 @@ _SCHEMA = [
         purpose     TEXT NOT NULL,
         created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         expires_at  TIMESTAMPTZ NOT NULL
+    )""",
+    # Daily usage per user, for quotas (services/quotas.py). Days are UTC dates.
+    """
+    CREATE TABLE IF NOT EXISTS chatbot_usage (
+        user_id       TEXT NOT NULL,
+        day           DATE NOT NULL,
+        messages      INTEGER NOT NULL DEFAULT 0,
+        tokens        BIGINT NOT NULL DEFAULT 0,
+        upload_bytes  BIGINT NOT NULL DEFAULT 0,
+        PRIMARY KEY (user_id, day)
     )""",
 ]
 
@@ -855,6 +888,22 @@ class PostgresStore(ChatStore):
         own, params = _own()
         return bool(await self._fetch(f"DELETE FROM chatbot_projects WHERE id = %s AND {own} RETURNING id",
                                       (project_id, *params)))
+
+    async def get_usage(self, user_id: str, day: date) -> dict:
+        rows = await self._fetch(
+            "SELECT messages, tokens, upload_bytes FROM chatbot_usage WHERE user_id = %s AND day = %s", (user_id, day))
+        return _usage_row(**rows[0]) if rows else _usage_row()
+
+    async def add_usage(self, user_id: str, day: date, *, messages: int = 0, tokens: int = 0,
+                        upload_bytes: int = 0) -> dict:
+        rows = await self._fetch(
+            "INSERT INTO chatbot_usage (user_id, day, messages, tokens, upload_bytes) VALUES (%s, %s, %s, %s, %s) "
+            "ON CONFLICT (user_id, day) DO UPDATE SET messages = chatbot_usage.messages + EXCLUDED.messages, "
+            "tokens = chatbot_usage.tokens + EXCLUDED.tokens, "
+            "upload_bytes = chatbot_usage.upload_bytes + EXCLUDED.upload_bytes "
+            "RETURNING messages, tokens, upload_bytes",
+            (user_id, day, int(messages), int(tokens), int(upload_bytes)))
+        return _usage_row(**rows[0])
 
 
 # ─── singleton ──────────────────────────────────────────────────────────────

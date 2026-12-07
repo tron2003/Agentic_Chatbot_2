@@ -3,10 +3,11 @@ import { Brain, Check, Copy, FileDown, Loader2, Paperclip, RotateCcw, Telescope 
 import { ApprovalCard, ApprovalLog } from './ApprovalCard';
 import { ROUTE_VAR, RouteMark } from './ui/Marks';
 import { LiveActivity } from './LiveActivity';
-import { Markdown } from './Markdown';
+import { LazyMarkdown as Markdown } from './LazyMarkdown';
 import { Sources } from './Sources';
 import { Timeline } from './Timeline';
 import { useChat } from '@/lib/chat-store';
+import { ensureJapaneseFont } from '@/lib/fonts';
 import { ROUTE_LABEL, type Route, type UIMessage } from '@/lib/types';
 import { formatDuration } from '@/lib/utils';
 
@@ -30,6 +31,7 @@ function RouteHeader({ route, reason, pending, waiting }: { route?: Route; reaso
 }
 
 function UserMessage({ message }: { message: UIMessage }) {
+  ensureJapaneseFont(message.content);
   return (
     <div className="flex justify-end">
       <div className="max-w-[85%] sm:max-w-[72%]">

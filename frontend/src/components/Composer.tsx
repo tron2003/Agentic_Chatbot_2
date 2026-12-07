@@ -1,6 +1,7 @@
 import { forwardRef, memo, useCallback, useImperativeHandle, useRef, useState, type DragEvent, type KeyboardEvent } from 'react';
 import { ArrowUp, CircleAlert, CircleCheck, Loader2, Paperclip, Square, Telescope, Upload, X } from 'lucide-react';
 import { useChat } from '@/lib/chat-store';
+import { ensureJapaneseFont } from '@/lib/fonts';
 import type { Attachment } from '@/lib/types';
 import { progressLabel, UPLOAD_ACCEPT, UPLOAD_TYPES_LABEL, type UploadProgress } from '@/lib/uploads';
 import { cn, formatBytes } from '@/lib/utils';
@@ -236,6 +237,7 @@ export const Composer = memo(
           rows={1}
           onChange={(e) => {
             setText(e.target.value);
+            ensureJapaneseFont(e.target.value);
             resize();
           }}
           onKeyDown={onKeyDown}

@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { KeyRound, X } from 'lucide-react';
+import { Dialog } from '@/components/ui/Dialog';
 import { useChat } from '@/lib/chat-store';
 import { cn } from '@/lib/utils';
 
@@ -36,18 +37,15 @@ export function Toasts() {
 export function ApiKeyDialog() {
   const { needsApiKey, submitApiKey } = useChat();
   const [value, setValue] = useState('');
-  if (!needsApiKey) return null;
+  const inputRef = useRef<HTMLInputElement>(null);
+  // No onClose: the app can't work without the key, so Escape and the scrim don't dismiss it.
   return (
-    <div className="fixed inset-0 z-[70] flex items-center justify-center bg-scrim p-4">
+    <Dialog open={needsApiKey} labelledBy="key-title" initialFocus={inputRef} layer="z-[70]" className="max-w-[400px] p-5">
       <form
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="key-title"
         onSubmit={(e) => {
           e.preventDefault();
           void submitApiKey(value);
         }}
-        className="w-full max-w-[400px] rounded-2xl border border-line sheet p-5 shadow-lift"
       >
         <KeyRound className="size-6 text-route-chat" />
         <h2 id="key-title" className="mt-3 font-display text-[19px] font-semibold text-ink">
@@ -55,8 +53,8 @@ export function ApiKeyDialog() {
         </h2>
         <p className="mt-1 text-[14px] leading-relaxed text-muted">This deployment requires a key. It's saved in this browser only.</p>
         <input
+          ref={inputRef}
           type="password"
-          autoFocus
           value={value}
           onChange={(e) => setValue(e.target.value)}
           placeholder="Access key"
@@ -67,7 +65,7 @@ export function ApiKeyDialog() {
           Unlock
         </button>
       </form>
-    </div>
+    </Dialog>
   );
 }
 

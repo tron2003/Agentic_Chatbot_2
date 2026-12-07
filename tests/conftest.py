@@ -27,6 +27,7 @@ os.environ.update(
         "RAG_RERANK": "false",
         "HEALTHCHECK_ON_START": "false",  # no health table printed by every test app         # never download reranker models from tests (tests switch it on with a fake)
         "API_KEYS": "",
+        "AUTH_ENABLED": "false",       # accounts off unless a test turns them on (a developer's .env may say true)
         "RATE_LIMIT_PER_MINUTE": "1000",
         "DEMO_TOKEN_DELAY": "0",
         "LOG_LEVEL": "WARNING",

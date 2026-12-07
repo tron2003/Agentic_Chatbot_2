@@ -19,6 +19,7 @@ from agentic_chatbot.api.middleware import RequestContextMiddleware
 from agentic_chatbot.api.routes import auth as auth_routes
 from agentic_chatbot.api.routes import chat, connections, documents, history, models, projects, system
 from agentic_chatbot.api.routes import memory as memory_routes
+from agentic_chatbot.api.routes import usage as usage_routes
 from agentic_chatbot.components.embedding_runtime import warm_up, warmup_enabled
 from agentic_chatbot.components.llm_loader import describe_llm
 from agentic_chatbot.components.memory import MemoryLoader
@@ -218,6 +219,7 @@ def create_app() -> FastAPI:
     app.include_router(memory_routes.router)
     app.include_router(connections.router)
     app.include_router(projects.router)
+    app.include_router(usage_routes.router)
 
     integrations = get_integrations()
     if integrations.openai_api.enabled:

@@ -35,6 +35,7 @@ from agentic_chatbot.api.security import rate_limit
 from agentic_chatbot.core.scope import build_scope, use_scope
 from agentic_chatbot.core.settings import get_settings
 from agentic_chatbot.exception.exception import CustomException
+from agentic_chatbot.services import quotas
 from agentic_chatbot.services.ingest_jobs import get_ingest_jobs
 from agentic_chatbot.services.knowledge_base import get_knowledge_base
 from agentic_chatbot.services.retrieval import retrieve
@@ -62,13 +63,19 @@ async def _save_upload(upload: UploadFile, dest: Path, max_bytes: int) -> int:
     return size
 
 
-async def _check_upload(files: list[UploadFile], project_id: str | None) -> None:
+async def _check_upload(files: list[UploadFile], project_id: str | None) -> quotas.UploadAllowance:
+    """Refuse the whole request when it can't add anything; otherwise what the user may still add today."""
     if project_id and not await get_store().get_project(project_id):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Project not found.")
     if not files:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "No files were sent.")
     if len(files) > MAX_FILES_PER_UPLOAD:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, f"Send at most {MAX_FILES_PER_UPLOAD} files at a time.")
+    try:
+        return await quotas.upload_allowance()
+    except quotas.QuotaExceeded as exc:
+        headers = {"Retry-After": str(exc.retry_after)} if exc.retry_after else None
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, exc.message, headers=headers) from None
 
 
 @router.post("/documents", response_model=UploadResponse, dependencies=[Depends(rate_limit)])
@@ -77,7 +84,7 @@ async def upload_documents(files: list[UploadFile] = File(...),
     """Upload files (PDF, text, Markdown, CSV, JSON, code) and index them for document Q&A.
     With ``project_id`` they belong to that project and only its chats can read them."""
     project_id = project_id or None
-    await _check_upload(files, project_id)
+    allowance = await _check_upload(files, project_id)
 
     settings = get_settings()
     settings.uploads_dir.mkdir(parents=True, exist_ok=True)
@@ -95,6 +102,10 @@ async def upload_documents(files: list[UploadFile] = File(...),
         tmp = settings.uploads_dir / f"{uuid.uuid4().hex}{ext}"
         try:
             size = await _save_upload(upload, tmp, max_bytes)
+            if refused := allowance.admit(name, size):
+                results.append(UploadResult(name=name, status="error", error=refused))
+                continue
+            await quotas.record_upload(allowance.user_id, size)
             record = await kb.ingest_file(tmp, name, size, project_id=project_id)
             chunks += record["chunks"]
             doc = await get_store().get_document(record["id"])
@@ -120,7 +131,7 @@ async def start_upload_jobs(files: list[UploadFile] = File(...),
                             project_id: str | None = Form(None, max_length=64)) -> IngestJobsResponse:
     """Save the files and index them in the background, one job per file (poll ``GET /api/documents/jobs``)."""
     project_id = project_id or None
-    await _check_upload(files, project_id)
+    allowance = await _check_upload(files, project_id)
     settings = get_settings()
     settings.uploads_dir.mkdir(parents=True, exist_ok=True)
     max_bytes = settings.max_upload_mb * 1024 * 1024
@@ -142,6 +153,11 @@ async def start_upload_jobs(files: list[UploadFile] = File(...),
             continue
         finally:
             await upload.close()
+        if refused := allowance.admit(name, size):
+            tmp.unlink(missing_ok=True)
+            started.append(jobs.failed(name, size, refused, project_id))
+            continue
+        await quotas.record_upload(allowance.user_id, size)
         started.append(jobs.start(tmp, name, size, project_id))  # the job deletes the file when it ends
     return IngestJobsResponse(jobs=[IngestJobOut(**j.public()) for j in started])
 

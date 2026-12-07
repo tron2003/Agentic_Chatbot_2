@@ -5,6 +5,9 @@ import rehypeKatex from 'rehype-katex';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 import { Check, Copy } from 'lucide-react';
+// KaTeX's stylesheet travels with this (lazily loaded) module instead of the main CSS.
+import 'katex/dist/katex.min.css';
+import { ensureJapaneseFont } from '@/lib/fonts';
 import { normalizeMath, rehypeCaret, splitBlocks } from '@/lib/markdown-stream';
 
 function textOf(node: ReactNode): string {
@@ -87,6 +90,7 @@ const Block = memo(function Block({ text, caret }: { text: string; caret: boolea
 });
 
 export const Markdown = memo(function Markdown({ text, streaming }: { text: string; streaming?: boolean }) {
+  ensureJapaneseFont(text);
   if (!streaming) {
     return (
       <div className="prose-answer">

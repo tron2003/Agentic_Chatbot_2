@@ -3,11 +3,13 @@
  * everyone else. With accounts switched off on the server, /api/auth/me answers
  * with the local user and the app opens straight away, as before.
  */
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
-import { AuthPage } from '@/components/AuthPage';
-import { Landing } from '@/components/Landing';
+import { lazy, Suspense, useCallback, useEffect, useState, type ReactNode } from 'react';
 import { ApiError, AUTH_REQUIRED_EVENT } from '@/lib/api';
 import { AuthContext, authApi, pathFor, viewFromPath, type PublicView, type User } from '@/lib/auth';
+
+// Signed-in users (and servers without accounts) never see these, so they load only when needed.
+const AuthPage = lazy(() => import('@/components/AuthPage').then((m) => ({ default: m.AuthPage })));
+const Landing = lazy(() => import('@/components/Landing').then((m) => ({ default: m.Landing })));
 
 type Gate =
   | { kind: 'loading' }
@@ -76,10 +78,14 @@ export function AuthGate({ children }: { children: ReactNode }) {
     return <div className="h-full" aria-busy="true" />;
   }
   if (gate.kind === 'public') {
-    return gate.view === 'landing' ? (
-      <Landing onNavigate={go} />
-    ) : (
-      <AuthPage view={gate.view} notice={gate.notice} onNavigate={go} onSignedIn={enter} />
+    return (
+      <Suspense fallback={<div className="h-full" aria-busy="true" />}>
+        {gate.view === 'landing' ? (
+          <Landing onNavigate={go} />
+        ) : (
+          <AuthPage view={gate.view} notice={gate.notice} onNavigate={go} onSignedIn={enter} />
+        )}
+      </Suspense>
     );
   }
   return (

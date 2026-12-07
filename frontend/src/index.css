@@ -1,5 +1,5 @@
 @import 'tailwindcss';
-@import 'katex/dist/katex.min.css';
+/* KaTeX's stylesheet is imported by components/Markdown.tsx, so it loads with the answer renderer. */
 
 /*
   Reittiä design tokens: two calm themes.

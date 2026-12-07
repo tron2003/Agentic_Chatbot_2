@@ -29,9 +29,10 @@ export default defineConfig(({ mode }) => {
       chunkSizeWarningLimit: 700,
       rollupOptions: {
         output: {
+          // Markdown, highlight.js and KaTeX are not listed here: components/LazyMarkdown.tsx imports
+          // them dynamically, so they split off on their own. Naming them as manual chunks made the
+          // main bundle import that chunk up front (shared helpers landed in it).
           manualChunks(id) {
-            if (id.includes('highlight.js') || id.includes('lowlight')) return 'highlight';
-            if (/react-markdown|remark|rehype|micromark|mdast|hast|unified|vfile/.test(id)) return 'markdown';
             if (id.includes('node_modules/motion') || id.includes('framer-motion')) return 'motion';
           },
         },

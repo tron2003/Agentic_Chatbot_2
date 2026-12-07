@@ -212,7 +212,7 @@ async def chat_completions(body: OAIChatRequest, request: Request):
             turn = await prepare_turn(pipeline, get_store(), conversation_id=conversation_id,
                                       message=str(history[-1].content), source="openai_api")
         except TurnError as exc:
-            raise HTTPException(exc.status, exc.message)
+            raise HTTPException(exc.status, exc.message, headers=exc.headers)
         events: AsyncIterator[dict[str, Any]] = turn.events()
         headers["X-Junction-Conversation"] = conversation_id
     else:

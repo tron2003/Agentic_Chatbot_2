@@ -1,5 +1,41 @@
 # Changelog
 
+## Unreleased: daily limits, a faster first load, shared sheets and dialogs (2026-12-07)
+
+### Added: per-user daily limits (`services/quotas.py`)
+- Messages, tokens, uploaded MB per day, number of documents and total stored MB, set with `QUOTA_*` (0 = no limit). Defaults: 100 messages, 300,000 tokens, 100 MB a day, 100 documents, 500 MB stored.
+- Only while accounts are on, for signed-in users. The admin and API keys (`/v1`, `/mcp`, scripts) are exempt unless `QUOTA_EXEMPT_ADMIN=false`. Days are UTC.
+- A new message or a regenerate counts one message. Approving a paused answer doesn't, but it is refused once today's tokens are used.
+- Tokens: every model call in a turn (router, answer, summaries, research workers, memory) is counted through a LangChain callback (`UsageCounter`, passed as `callbacks` to `pipeline.stream`). It uses the provider's reported usage, or about 4 characters per token when there is none. A turn that is already running finishes; the next message is refused. Title generation runs outside the graph and isn't counted.
+- Over a limit: HTTP 429 with a plain message and `Retry-After` (seconds to midnight UTC). Uploads over the limit fail per file with the reason; a request that can add nothing is refused whole.
+- Usage is stored per user and day in `chatbot_usage` (created at startup, like the other tables), or in memory without Postgres.
+- `GET /api/usage`: today's usage and limits. With accounts on, `limit` is the configured limit even for the exempt admin; `limited` says whether it is enforced for the caller.
+- Settings › Account and usage draws a bar per limit (messages, tokens, uploads, documents, storage). For the admin the bars are a quieter colour and the text says the limits don't apply; a limit that's reached turns red only when enforced.
+- `tests/conftest.py` pins `AUTH_ENABLED=false`, so a developer's `.env` with accounts on doesn't change test results.
+
+### Changed: faster first load
+- The main stylesheet went from 502 KB to 75 KB (203 → 23 KB gzipped). Zen Kaku Gothic New now loads only its Latin slices up front. The Japanese slices load the first time a message or the composer contains Japanese (`lib/fonts.ts`); until then Japanese uses the system font.
+- KaTeX's stylesheet moved from `index.css` into `Markdown.tsx`.
+- The answer renderer (react-markdown, remark/rehype, highlight.js, KaTeX: 597 KB) is lazy (`components/LazyMarkdown.tsx`). It downloads in the background once the page is idle, and shows plain text for a moment if an answer arrives first. The `markdown` and `highlight` manual chunks were removed from `vite.config.ts`: they made the main bundle import that chunk up front.
+- The library, memory, connections and model picker load the first time they open; the landing and sign-in pages load only for signed-out visitors.
+- First load (JS + CSS): about 1.66 MB → 576 KB (554 → 179 KB gzipped).
+
+### Added: shared Sheet and Dialog with a focus trap
+- `components/ui/Sheet.tsx` (slides in from the right) and `components/ui/Dialog.tsx` (centred, a bottom sheet on phones), built on `hooks/useFocusTrap.ts` and `lib/focus-trap.ts`.
+- Tab and Shift+Tab stay inside the open layer, focus moves in on open and returns to the button that opened it, and Escape closes only the topmost layer (and no longer also stops a streaming answer).
+- The library, memory and connections panels use Sheet; the model picker and the access-key prompt use Dialog. The access-key prompt can't be dismissed.
+
+### Changed: a calmer home page, and settings in one place (option C from the design canvas)
+- **Home** (`Welcome.tsx`) shows only the greeting, the composer, three suggestions and a "Continue:" line with the last two chats. The clock, the recent-chats board and the side column (about you, projects, library, connections) are gone from it; chats are in the sidebar, the rest in the account menu and Settings. The home page no longer scrolls on a laptop screen.
+- **Sidebar footer** is one account button (`AccountMenu.tsx`): your name and the current model. Its menu has Document library, Memory, Connections, Settings (Ctrl+,), Theme and Sign out. It opens with Enter or a click, arrow keys and Home/End move, Escape closes it and returns focus, a click outside closes it.
+- **Settings window** (`SettingsDialog.tsx`, built on Dialog, loaded on first open): General (theme Day/Night/System, typing speed, model, today's messages when limited), Model, Document library, Memory, Connections (status of each server), Account and usage (who's signed in, today's usage meters, Sign out). The library, memory and connections sections open their panels, closing Settings first so only one layer is open. On a phone the section list becomes a row of tabs.
+- Moved out of `Sidebar.tsx`: the connections list, typing speed, model button, theme toggle, sign out and the usage line.
+
+### Tests
+- `tests/test_quotas.py` (7): messages per day and `/api/usage`, the admin exemption, limits per user, the token limit, document count and daily upload size, no limits without accounts, and the token counter.
+- Frontend: `fonts.test.ts`, `focus-trap.test.ts` (7).
+- pytest 235 passed, vitest 60, ruff, tsc and the build clean. Headless Chrome check of the built app in demo mode: Tab wraps and Escape closes the library and model picker with focus returned, the scrim closes memory, markdown preloads and renders a table, Japanese loads the full font, no console errors.
+
 ## Unreleased: accounts, sign-in page and landing page (2026-12-04)
 
 ### Added: accounts (Phase 1 of the production plan)

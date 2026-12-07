@@ -310,6 +310,24 @@ export interface MemoryList {
   items: MemoryItem[];
 }
 
+/** One count against a daily limit; `limit` is null when there is none (accounts off, or the admin). */
+export interface UsageItem {
+  used: number;
+  limit: number | null;
+}
+
+/** GET /api/usage: today's usage (UTC day) against the per-user limits. */
+export interface Usage {
+  limited: boolean;
+  day: string;
+  resets_in_seconds: number;
+  messages: UsageItem;
+  tokens: UsageItem;
+  upload_mb: UsageItem;
+  documents: UsageItem;
+  storage_mb: UsageItem;
+}
+
 export const ROUTE_LABEL: Record<Route, string> = {
   chat: 'Chat',
   rag: 'Documents',

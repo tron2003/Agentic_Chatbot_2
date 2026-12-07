@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
 import { Check, CircleAlert, Cpu, Loader2, RefreshCw, Search, X } from 'lucide-react';
+import { Dialog } from '@/components/ui/Dialog';
 import { api, ApiError } from '@/lib/api';
 import { useChat } from '@/lib/chat-store';
 import type { ModelCatalog, ModelOption, ProviderInfo } from '@/lib/types';
@@ -136,281 +136,264 @@ export function ModelPicker() {
   };
 
   return (
-    <AnimatePresence>
-      {open && (
-        <div className="fixed inset-0 z-[65] flex items-end justify-center p-0 sm:items-center sm:p-4">
-          <motion.div
-            className="absolute inset-0 bg-scrim"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            onClick={close}
-          />
-          <motion.div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="model-picker-title"
-            onKeyDown={(e) => e.key === 'Escape' && close()}
-            initial={{ opacity: 0, y: 16, scale: 0.98 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 10, scale: 0.98 }}
-            transition={{ duration: 0.45, ease: [0.2, 0.7, 0.2, 1] }}
-            className="relative flex max-h-[92vh] w-full max-w-[680px] flex-col rounded-t-2xl border border-line sheet shadow-lift sm:max-h-[86vh] sm:rounded-2xl"
-          >
-            <header className="flex items-start gap-3 px-5 pb-3 pt-5">
-              <Cpu className="mt-1 size-5 shrink-0 text-route-chat" />
-              <div className="min-w-0 flex-1">
-                <h2 id="model-picker-title" className="font-display text-[20px] font-semibold text-ink">
-                  Choose a model
-                </h2>
-                <p className="mt-1 text-[13.5px] leading-relaxed text-muted">
-                  Used for every answer. Saved on the server, and it overrides <code className="font-mono text-[12.5px]">LLM_PROVIDER</code> in
-                  .env until you reset it.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => void load(true)}
-                disabled={loading}
-                className="rounded-lg p-2 text-muted transition hover:bg-ink/[0.05] hover:text-ink disabled:opacity-50"
-                aria-label="Reload model lists"
-                title="Reload model lists"
-              >
-                <RefreshCw className={cn('size-4', loading && 'animate-spin')} />
-              </button>
-              <button type="button" onClick={close} className="rounded-lg p-2 text-muted transition hover:bg-ink/[0.05] hover:text-ink" aria-label="Close">
-                <X className="size-4" />
-              </button>
-            </header>
+    <Dialog
+      open={open}
+      onClose={close}
+      labelledBy="model-picker-title"
+      initialFocus="container"
+      className="flex max-h-[92vh] max-w-[680px] flex-col sm:max-h-[86vh]"
+    >
+      <header className="flex items-start gap-3 px-5 pb-3 pt-5">
+        <Cpu className="mt-1 size-5 shrink-0 text-route-chat" />
+        <div className="min-w-0 flex-1">
+          <h2 id="model-picker-title" className="font-display text-[20px] font-semibold text-ink">
+            Choose a model
+          </h2>
+          <p className="mt-1 text-[13.5px] leading-relaxed text-muted">
+            Used for every answer. Saved on the server, and it overrides <code className="font-mono text-[12.5px]">LLM_PROVIDER</code> in
+            .env until you reset it.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => void load(true)}
+          disabled={loading}
+          className="rounded-lg p-2 text-muted transition hover:bg-ink/[0.05] hover:text-ink disabled:opacity-50"
+          aria-label="Reload model lists"
+          title="Reload model lists"
+        >
+          <RefreshCw className={cn('size-4', loading && 'animate-spin')} />
+        </button>
+        <button type="button" onClick={close} className="rounded-lg p-2 text-muted transition hover:bg-ink/[0.05] hover:text-ink" aria-label="Close">
+          <X className="size-4" />
+        </button>
+      </header>
 
-            <div className="scroll-quiet min-h-0 flex-1 overflow-y-auto px-5 pb-4">
-              {!catalog && loading && (
-                <div className="flex items-center gap-2 py-10 text-[14px] text-muted">
-                  <Loader2 className="size-4 animate-spin" /> Asking each provider for its models…
-                </div>
-              )}
-              {loadError && (
-                <p role="alert" className="rounded-xl border border-danger/40 bg-danger/10 px-3.5 py-2.5 text-[14px] text-ink">
-                  {loadError}
-                </p>
-              )}
+      <div className="scroll-quiet min-h-0 flex-1 overflow-y-auto px-5 pb-4">
+        {!catalog && loading && (
+          <div className="flex items-center gap-2 py-10 text-[14px] text-muted">
+            <Loader2 className="size-4 animate-spin" /> Asking each provider for its models…
+          </div>
+        )}
+        {loadError && (
+          <p role="alert" className="rounded-xl border border-danger/40 bg-danger/10 px-3.5 py-2.5 text-[14px] text-ink">
+            {loadError}
+          </p>
+        )}
 
-              {catalog && (
-                <>
-                  <h3 className="mb-2 mt-1 text-[12.5px] font-semibold text-faint">Provider</h3>
-                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2" role="radiogroup" aria-label="Provider">
-                    {providers.map((p) => {
-                      const s = providerStatus(p);
-                      const active = p.id === provider;
-                      return (
-                        <button
-                          key={p.id}
-                          type="button"
-                          role="radio"
-                          aria-checked={active}
-                          disabled={!p.configured}
-                          onClick={() => pickProvider(p)}
-                          className={cn(
-                            'flex min-h-[56px] items-start gap-2.5 rounded-xl border px-3 py-2.5 text-left transition',
-                            active ? 'border-accent bg-accent/10' : 'border-line hover:border-line-strong hover:bg-raised',
-                            !p.configured && 'cursor-not-allowed opacity-60 hover:border-line hover:bg-transparent',
-                          )}
-                        >
-                          <span
-                            className={cn(
-                              'mt-[7px] size-2 shrink-0 rounded-full',
-                              s.tone === 'ok' ? 'bg-route-agent' : s.tone === 'warn' ? 'bg-route-docs' : 'bg-line-strong',
-                            )}
-                            aria-hidden
-                          />
-                          <span className="min-w-0 flex-1">
-                            <span className="block text-[14px] font-semibold text-ink">{p.label}</span>
-                            <span className="block truncate text-[12.5px] text-muted" title={s.text}>
-                              {s.text}
-                            </span>
-                          </span>
-                          {active && <Check className="mt-1 size-4 shrink-0 text-accent" />}
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  {current && (
-                    <>
-                      <div className="mb-2 mt-5 flex flex-wrap items-center justify-between gap-2">
-                        <h3 className="text-[12.5px] font-semibold text-faint">Model</h3>
-                        {hasFree && (
-                          <label className="inline-flex cursor-pointer items-center gap-2 text-[13px] text-muted">
-                            <input type="checkbox" checked={freeOnly} onChange={(e) => setFreeOnly(e.target.checked)} className="size-4 accent-[var(--accent)]" />
-                            Free models only
-                          </label>
-                        )}
-                      </div>
-                      <label className="flex items-center gap-2 rounded-xl border border-line bg-raised px-3 focus-within:border-line-strong">
-                        <Search className="size-4 text-faint" />
-                        <span className="sr-only">Search models, or type a model id</span>
-                        <input
-                          ref={searchRef}
-                          value={query}
-                          onChange={(e) => setQuery(e.target.value)}
-                          placeholder="Search, or type any model id"
-                          className="min-h-[42px] min-w-0 flex-1 bg-transparent text-[15px] text-ink outline-none placeholder:text-faint"
-                        />
-                      </label>
-
-                      <ul role="listbox" aria-label="Models" className="scroll-quiet mt-2 max-h-[min(300px,38vh)] overflow-y-auto rounded-xl border border-line">
-                        {canUseTyped && (
-                          <li>
-                            <button
-                              type="button"
-                              role="option"
-                              aria-selected={model === typed}
-                              onClick={() => setModel(typed)}
-                              className={cn('flex w-full items-center gap-2 px-3 py-2.5 text-left text-[14px] transition hover:bg-raised', model === typed && 'bg-accent/10')}
-                            >
-                              <span className="text-muted">Use model id</span>
-                              <span className="truncate font-mono text-[13px] text-ink">{typed}</span>
-                            </button>
-                          </li>
-                        )}
-                        {filtered.slice(0, MAX_ROWS).map((m) => {
-                          const active = m.id === model;
-                          return (
-                            <li key={m.id} className="border-t border-line first:border-t-0">
-                              <button
-                                type="button"
-                                role="option"
-                                aria-selected={active}
-                                onClick={() => setModel(m.id)}
-                                className={cn('flex w-full items-center gap-2 px-3 py-2 text-left transition hover:bg-raised', active && 'bg-accent/10')}
-                              >
-                                <span className="min-w-0 flex-1">
-                                  <span className="block truncate text-[14px] text-ink">{m.label || m.id}</span>
-                                  {m.label && m.label !== m.id && <span className="block truncate font-mono text-[12px] text-faint">{m.id}</span>}
-                                </span>
-                                {m.free && <span className="rounded-full bg-route-agent/15 px-2 py-0.5 text-[11.5px] font-semibold text-route-agent">free</span>}
-                                {m.tools === false && (
-                                  <span className="rounded-full bg-route-docs/15 px-2 py-0.5 text-[11.5px] font-semibold text-route-docs" title="Can't call tools, so quick look-ups in Deep research can't use the calculator or search tools">
-                                    no tools
-                                  </span>
-                                )}
-                                {active && <Check className="size-4 shrink-0 text-accent" />}
-                              </button>
-                            </li>
-                          );
-                        })}
-                        {!filtered.length && !canUseTyped && (
-                          <li className="px-3 py-4 text-[13.5px] text-muted">
-                            {current.models.length ? 'No models match. Type a full model id to use it anyway.' : 'No models listed. Type a model id to use it.'}
-                          </li>
-                        )}
-                        {filtered.length > MAX_ROWS && (
-                          <li className="border-t border-line px-3 py-2 text-[12.5px] text-faint">
-                            {filtered.length - MAX_ROWS} more. Search to narrow the list.
-                          </li>
-                        )}
-                      </ul>
-                      {selectedOption?.tools === false && (
-                        <p className="mt-2 flex items-start gap-2 text-[13px] text-route-docs">
-                          <CircleAlert className="mt-0.5 size-4 shrink-0" />
-                          This model can't call tools, so quick look-ups in Deep research won't be able to use tools. Full research
-                          reports still work, because the app runs those searches itself.
-                        </p>
+        {catalog && (
+          <>
+            <h3 className="mb-2 mt-1 text-[12.5px] font-semibold text-faint">Provider</h3>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2" role="radiogroup" aria-label="Provider">
+              {providers.map((p) => {
+                const s = providerStatus(p);
+                const active = p.id === provider;
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    disabled={!p.configured}
+                    onClick={() => pickProvider(p)}
+                    className={cn(
+                      'flex min-h-[56px] items-start gap-2.5 rounded-xl border px-3 py-2.5 text-left transition',
+                      active ? 'border-accent bg-accent/10' : 'border-line hover:border-line-strong hover:bg-raised',
+                      !p.configured && 'cursor-not-allowed opacity-60 hover:border-line hover:bg-transparent',
+                    )}
+                  >
+                    <span
+                      className={cn(
+                        'mt-[7px] size-2 shrink-0 rounded-full',
+                        s.tone === 'ok' ? 'bg-route-agent' : s.tone === 'warn' ? 'bg-route-docs' : 'bg-line-strong',
                       )}
-
-                      <h3 className="mb-2 mt-5 text-[12.5px] font-semibold text-faint">Routing</h3>
-                      <label className="flex cursor-pointer items-start gap-2.5 text-[14px] text-ink">
-                        <input type="checkbox" checked={routerSame} onChange={(e) => setRouterSame(e.target.checked)} className="mt-0.5 size-4 accent-[var(--accent)]" />
-                        <span>
-                          Use the same model to pick routes, titles and summaries
-                          <span className="block text-[12.5px] text-muted">Turn off to use a faster or cheaper model for these small calls.</span>
-                        </span>
-                      </label>
-                      {!routerSame && (
-                        <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)]">
-                          <label className="text-[12.5px] text-muted">
-                            Provider
-                            <select
-                              value={routerProvider}
-                              onChange={(e) => {
-                                setRouterProvider(e.target.value);
-                                setRouterModel(usable.find((p) => p.id === e.target.value)?.default_model ?? '');
-                              }}
-                              className="mt-1 block min-h-[42px] w-full rounded-xl border border-line bg-raised px-2.5 text-[15px] text-ink outline-none focus:border-line-strong"
-                            >
-                              {usable.map((p) => (
-                                <option key={p.id} value={p.id}>
-                                  {p.label}
-                                </option>
-                              ))}
-                            </select>
-                          </label>
-                          <label className="text-[12.5px] text-muted">
-                            Model
-                            <input
-                              list="router-models"
-                              value={routerModel}
-                              onChange={(e) => setRouterModel(e.target.value)}
-                              placeholder="Model id"
-                              className="mt-1 block min-h-[42px] w-full rounded-xl border border-line bg-raised px-3 text-[15px] text-ink outline-none focus:border-line-strong"
-                            />
-                            <datalist id="router-models">
-                              {routerOptions.slice(0, 300).map((m) => (
-                                <option key={m.id} value={m.id}>
-                                  {m.label}
-                                </option>
-                              ))}
-                            </datalist>
-                          </label>
-                        </div>
-                      )}
-                    </>
-                  )}
-                </>
-              )}
+                      aria-hidden
+                    />
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-[14px] font-semibold text-ink">{p.label}</span>
+                      <span className="block truncate text-[12.5px] text-muted" title={s.text}>
+                        {s.text}
+                      </span>
+                    </span>
+                    {active && <Check className="mt-1 size-4 shrink-0 text-accent" />}
+                  </button>
+                );
+              })}
             </div>
 
-            <footer className="flex flex-wrap items-center gap-2 border-t border-line px-5 py-3.5">
-              {saveError && (
-                <p role="alert" className="w-full text-[13.5px] text-danger">
-                  {saveError}
-                </p>
-              )}
-              <p className="min-w-0 flex-1 truncate text-[12.5px] text-faint" title={model}>
-                {model ? (
-                  <>
-                    Selected: <span className="font-mono text-ink">{model}</span>
-                  </>
-                ) : (
-                  'Pick a model'
+            {current && (
+              <>
+                <div className="mb-2 mt-5 flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-[12.5px] font-semibold text-faint">Model</h3>
+                  {hasFree && (
+                    <label className="inline-flex cursor-pointer items-center gap-2 text-[13px] text-muted">
+                      <input type="checkbox" checked={freeOnly} onChange={(e) => setFreeOnly(e.target.checked)} className="size-4 accent-[var(--accent)]" />
+                      Free models only
+                    </label>
+                  )}
+                </div>
+                <label className="flex items-center gap-2 rounded-xl border border-line bg-raised px-3 focus-within:border-line-strong">
+                  <Search className="size-4 text-faint" />
+                  <span className="sr-only">Search models, or type a model id</span>
+                  <input
+                    ref={searchRef}
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                    placeholder="Search, or type any model id"
+                    className="min-h-[42px] min-w-0 flex-1 bg-transparent text-[15px] text-ink outline-none placeholder:text-faint"
+                  />
+                </label>
+
+                <ul role="listbox" aria-label="Models" className="scroll-quiet mt-2 max-h-[min(300px,38vh)] overflow-y-auto rounded-xl border border-line">
+                  {canUseTyped && (
+                    <li>
+                      <button
+                        type="button"
+                        role="option"
+                        aria-selected={model === typed}
+                        onClick={() => setModel(typed)}
+                        className={cn('flex w-full items-center gap-2 px-3 py-2.5 text-left text-[14px] transition hover:bg-raised', model === typed && 'bg-accent/10')}
+                      >
+                        <span className="text-muted">Use model id</span>
+                        <span className="truncate font-mono text-[13px] text-ink">{typed}</span>
+                      </button>
+                    </li>
+                  )}
+                  {filtered.slice(0, MAX_ROWS).map((m) => {
+                    const active = m.id === model;
+                    return (
+                      <li key={m.id} className="border-t border-line first:border-t-0">
+                        <button
+                          type="button"
+                          role="option"
+                          aria-selected={active}
+                          onClick={() => setModel(m.id)}
+                          className={cn('flex w-full items-center gap-2 px-3 py-2 text-left transition hover:bg-raised', active && 'bg-accent/10')}
+                        >
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate text-[14px] text-ink">{m.label || m.id}</span>
+                            {m.label && m.label !== m.id && <span className="block truncate font-mono text-[12px] text-faint">{m.id}</span>}
+                          </span>
+                          {m.free && <span className="rounded-full bg-route-agent/15 px-2 py-0.5 text-[11.5px] font-semibold text-route-agent">free</span>}
+                          {m.tools === false && (
+                            <span className="rounded-full bg-route-docs/15 px-2 py-0.5 text-[11.5px] font-semibold text-route-docs" title="Can't call tools, so quick look-ups in Deep research can't use the calculator or search tools">
+                              no tools
+                            </span>
+                          )}
+                          {active && <Check className="size-4 shrink-0 text-accent" />}
+                        </button>
+                      </li>
+                    );
+                  })}
+                  {!filtered.length && !canUseTyped && (
+                    <li className="px-3 py-4 text-[13.5px] text-muted">
+                      {current.models.length ? 'No models match. Type a full model id to use it anyway.' : 'No models listed. Type a model id to use it.'}
+                    </li>
+                  )}
+                  {filtered.length > MAX_ROWS && (
+                    <li className="border-t border-line px-3 py-2 text-[12.5px] text-faint">
+                      {filtered.length - MAX_ROWS} more. Search to narrow the list.
+                    </li>
+                  )}
+                </ul>
+                {selectedOption?.tools === false && (
+                  <p className="mt-2 flex items-start gap-2 text-[13px] text-route-docs">
+                    <CircleAlert className="mt-0.5 size-4 shrink-0" />
+                    This model can't call tools, so quick look-ups in Deep research won't be able to use tools. Full research
+                    reports still work, because the app runs those searches itself.
+                  </p>
                 )}
-              </p>
-              {catalog?.current.source === 'ui' && (
-                <button
-                  type="button"
-                  onClick={() => void reset()}
-                  disabled={saving}
-                  className="min-h-[40px] rounded-xl px-3 text-[14px] text-muted transition hover:bg-ink/[0.05] hover:text-ink disabled:opacity-50"
-                >
-                  Reset to .env
-                </button>
-              )}
-              <button type="button" onClick={close} className="min-h-[40px] rounded-xl border border-line px-4 text-[14px] text-ink transition hover:border-line-strong">
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={() => void save()}
-                disabled={saving || !provider || !model.trim()}
-                className="inline-flex min-h-[40px] items-center gap-2 rounded-xl bg-accent px-4 text-[14px] font-semibold text-accent-ink transition active:scale-[0.97] disabled:opacity-40"
-              >
-                {saving && <Loader2 className="size-4 animate-spin" />}
-                Use this model
-              </button>
-            </footer>
-          </motion.div>
-        </div>
-      )}
-    </AnimatePresence>
+
+                <h3 className="mb-2 mt-5 text-[12.5px] font-semibold text-faint">Routing</h3>
+                <label className="flex cursor-pointer items-start gap-2.5 text-[14px] text-ink">
+                  <input type="checkbox" checked={routerSame} onChange={(e) => setRouterSame(e.target.checked)} className="mt-0.5 size-4 accent-[var(--accent)]" />
+                  <span>
+                    Use the same model to pick routes, titles and summaries
+                    <span className="block text-[12.5px] text-muted">Turn off to use a faster or cheaper model for these small calls.</span>
+                  </span>
+                </label>
+                {!routerSame && (
+                  <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)]">
+                    <label className="text-[12.5px] text-muted">
+                      Provider
+                      <select
+                        value={routerProvider}
+                        onChange={(e) => {
+                          setRouterProvider(e.target.value);
+                          setRouterModel(usable.find((p) => p.id === e.target.value)?.default_model ?? '');
+                        }}
+                        className="mt-1 block min-h-[42px] w-full rounded-xl border border-line bg-raised px-2.5 text-[15px] text-ink outline-none focus:border-line-strong"
+                      >
+                        {usable.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="text-[12.5px] text-muted">
+                      Model
+                      <input
+                        list="router-models"
+                        value={routerModel}
+                        onChange={(e) => setRouterModel(e.target.value)}
+                        placeholder="Model id"
+                        className="mt-1 block min-h-[42px] w-full rounded-xl border border-line bg-raised px-3 text-[15px] text-ink outline-none focus:border-line-strong"
+                      />
+                      <datalist id="router-models">
+                        {routerOptions.slice(0, 300).map((m) => (
+                          <option key={m.id} value={m.id}>
+                            {m.label}
+                          </option>
+                        ))}
+                      </datalist>
+                    </label>
+                  </div>
+                )}
+              </>
+            )}
+          </>
+        )}
+      </div>
+
+      <footer className="flex flex-wrap items-center gap-2 border-t border-line px-5 py-3.5">
+        {saveError && (
+          <p role="alert" className="w-full text-[13.5px] text-danger">
+            {saveError}
+          </p>
+        )}
+        <p className="min-w-0 flex-1 truncate text-[12.5px] text-faint" title={model}>
+          {model ? (
+            <>
+              Selected: <span className="font-mono text-ink">{model}</span>
+            </>
+          ) : (
+            'Pick a model'
+          )}
+        </p>
+        {catalog?.current.source === 'ui' && (
+          <button
+            type="button"
+            onClick={() => void reset()}
+            disabled={saving}
+            className="min-h-[40px] rounded-xl px-3 text-[14px] text-muted transition hover:bg-ink/[0.05] hover:text-ink disabled:opacity-50"
+          >
+            Reset to .env
+          </button>
+        )}
+        <button type="button" onClick={close} className="min-h-[40px] rounded-xl border border-line px-4 text-[14px] text-ink transition hover:border-line-strong">
+          Cancel
+        </button>
+        <button
+          type="button"
+          onClick={() => void save()}
+          disabled={saving || !provider || !model.trim()}
+          className="inline-flex min-h-[40px] items-center gap-2 rounded-xl bg-accent px-4 text-[14px] font-semibold text-accent-ink transition active:scale-[0.97] disabled:opacity-40"
+        >
+          {saving && <Loader2 className="size-4 animate-spin" />}
+          Use this model
+        </button>
+      </footer>
+    </Dialog>
   );
 }

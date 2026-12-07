@@ -170,6 +170,15 @@ class Settings(BaseSettings):
     smtp_starttls: bool = True
     email_from: str = ""
 
+    # Per-user limits (services/quotas.py), only while accounts are on. 0 = no limit.
+    # Days are UTC. The admin and API-key callers are exempt unless QUOTA_EXEMPT_ADMIN=false.
+    quota_messages_per_day: int = 100
+    quota_tokens_per_day: int = 300_000
+    quota_upload_mb_per_day: int = 100
+    quota_max_documents: int = 100
+    quota_storage_mb: int = 500
+    quota_exempt_admin: bool = True
+
     # Features
     enable_mcp: bool = True
     # Adding local (stdio) MCP servers from the Connections panel runs a command on this machine.

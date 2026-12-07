@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import {
   Cable, ChevronDown, Globe, Loader2, Pencil, Plus, RefreshCw, Terminal, Trash2, TriangleAlert, Wrench, X,
 } from 'lucide-react';
+import { Sheet } from '@/components/ui/Sheet';
 import { api, ApiError } from '@/lib/api';
 import { useChat } from '@/lib/chat-store';
 import type { ConnectionServer, ConnectionsInfo, ConnectionTool, ServerDraft, ToolSetting } from '@/lib/types';
@@ -448,7 +449,6 @@ export function ConnectionsPanel({ open, onClose }: { open: boolean; onClose: ()
   useEffect(() => {
     if (open) {
       void load();
-      closeRef.current?.focus();
     } else {
       setForm(null);
     }
@@ -484,113 +484,95 @@ export function ConnectionsPanel({ open, onClose }: { open: boolean; onClose: ()
   const toolCount = connected.reduce((n, s) => n + s.tools.length, 0) + (data?.builtin.length ?? 0);
 
   return (
-    <AnimatePresence>
-      {open && (
-        <>
-          <motion.div key="scrim" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="fixed inset-0 z-40 bg-scrim" onClick={onClose} />
-          <motion.aside
-            key="panel"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="connections-title"
-            initial={{ x: '100%' }}
-            animate={{ x: 0 }}
-            exit={{ x: '100%' }}
-            transition={{ duration: 0.45, ease: [0.2, 0.7, 0.2, 1] }}
-            onKeyDown={(e) => e.key === 'Escape' && onClose()}
-            className="fixed inset-y-0 right-0 z-50 flex w-full max-w-[580px] flex-col border-l border-line sheet shadow-lift"
+    <Sheet open={open} onClose={onClose} labelledBy="connections-title" width="max-w-[580px]" initialFocus={closeRef}>
+      <div className="flex items-start justify-between gap-4 px-5 pb-3 pt-5">
+        <div>
+          <h2 id="connections-title" className="flex items-center gap-2 font-display text-[20px] font-semibold text-ink">
+            <Cable className="size-5 text-route-agent" /> Connections
+          </h2>
+          <p className="mt-1 text-[14px] leading-relaxed text-muted">
+            Servers give {app} more tools. Look-ups run on their own; anything that sends, creates, deletes or writes waits
+            for your OK in the chat. You can change that for each tool.
+          </p>
+        </div>
+        <button ref={closeRef} type="button" onClick={onClose} className="rounded-lg p-1.5 text-muted hover:bg-ink/[0.05] hover:text-ink" aria-label="Close connections">
+          <X className="size-4" />
+        </button>
+      </div>
+
+      <div className="scroll-quiet min-h-0 flex-1 space-y-4 overflow-y-auto px-5 pb-6">
+        {data && (
+          <p className="text-[13px] text-faint">
+            {connected.length} of {data.servers.length} {data.servers.length === 1 ? 'server' : 'servers'} connected, {toolCount} tools in all
+          </p>
+        )}
+        {data && !data.approvals && (
+          <p className="flex items-start gap-2 rounded-lg bg-signal/10 px-3 py-2 text-[13px] text-signal">
+            <TriangleAlert className="mt-0.5 size-4 shrink-0" /> Approvals are off (TOOL_APPROVALS=off), so every tool runs without asking.
+          </p>
+        )}
+        {data && !data.mcp_enabled && (
+          <p className="flex items-start gap-2 rounded-lg bg-raised px-3 py-2 text-[13px] text-muted">
+            <TriangleAlert className="mt-0.5 size-4 shrink-0" /> MCP is off on this server (ENABLE_MCP=false), so servers won't connect.
+          </p>
+        )}
+
+        {loading && !data ? (
+          <p className="flex items-center gap-2 py-6 text-[14px] text-muted">
+            <Loader2 className="size-4 animate-spin" /> Loading
+          </p>
+        ) : (
+          <ul className="space-y-2.5">
+            {data?.servers.map((s) => (
+              <ServerItem key={s.name} server={s} onChanged={upsert} onRemoved={removeServer} onEdit={(srv) => setForm({ server: srv })} onSetTool={setTool} />
+            ))}
+          </ul>
+        )}
+
+        {form ? (
+          <ServerForm
+            key={form.server?.name ?? 'new'}
+            initial={form.server}
+            stdioAllowed={data?.stdio_allowed ?? false}
+            onSaved={(s) => {
+              upsert(s);
+              setForm(null);
+            }}
+            onCancel={() => setForm(null)}
+          />
+        ) : (
+          <button
+            type="button"
+            onClick={() => setForm({ server: null })}
+            className="flex w-full items-center justify-center gap-2 rounded-xl border border-dashed border-line-strong py-3 text-[14px] font-semibold text-muted hover:border-ink hover:text-ink"
           >
-            <div className="flex items-start justify-between gap-4 px-5 pb-3 pt-5">
-              <div>
-                <h2 id="connections-title" className="flex items-center gap-2 font-display text-[20px] font-semibold text-ink">
-                  <Cable className="size-5 text-route-agent" /> Connections
-                </h2>
-                <p className="mt-1 text-[14px] leading-relaxed text-muted">
-                  Servers give {app} more tools. Look-ups run on their own; anything that sends, creates, deletes or writes waits
-                  for your OK in the chat. You can change that for each tool.
-                </p>
-              </div>
-              <button ref={closeRef} type="button" onClick={onClose} className="rounded-lg p-1.5 text-muted hover:bg-ink/[0.05] hover:text-ink" aria-label="Close connections">
-                <X className="size-4" />
-              </button>
-            </div>
+            <Plus className="size-4" /> Add a server
+          </button>
+        )}
 
-            <div className="scroll-quiet min-h-0 flex-1 space-y-4 overflow-y-auto px-5 pb-6">
-              {data && (
-                <p className="text-[13px] text-faint">
-                  {connected.length} of {data.servers.length} {data.servers.length === 1 ? 'server' : 'servers'} connected, {toolCount} tools in all
-                </p>
-              )}
-              {data && !data.approvals && (
-                <p className="flex items-start gap-2 rounded-lg bg-signal/10 px-3 py-2 text-[13px] text-signal">
-                  <TriangleAlert className="mt-0.5 size-4 shrink-0" /> Approvals are off (TOOL_APPROVALS=off), so every tool runs without asking.
-                </p>
-              )}
-              {data && !data.mcp_enabled && (
-                <p className="flex items-start gap-2 rounded-lg bg-raised px-3 py-2 text-[13px] text-muted">
-                  <TriangleAlert className="mt-0.5 size-4 shrink-0" /> MCP is off on this server (ENABLE_MCP=false), so servers won't connect.
-                </p>
-              )}
-
-              {loading && !data ? (
-                <p className="flex items-center gap-2 py-6 text-[14px] text-muted">
-                  <Loader2 className="size-4 animate-spin" /> Loading
-                </p>
-              ) : (
-                <ul className="space-y-2.5">
-                  {data?.servers.map((s) => (
-                    <ServerItem key={s.name} server={s} onChanged={upsert} onRemoved={removeServer} onEdit={(srv) => setForm({ server: srv })} onSetTool={setTool} />
-                  ))}
-                </ul>
-              )}
-
-              {form ? (
-                <ServerForm
-                  key={form.server?.name ?? 'new'}
-                  initial={form.server}
-                  stdioAllowed={data?.stdio_allowed ?? false}
-                  onSaved={(s) => {
-                    upsert(s);
-                    setForm(null);
-                  }}
-                  onCancel={() => setForm(null)}
-                />
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setForm({ server: null })}
-                  className="flex w-full items-center justify-center gap-2 rounded-xl border border-dashed border-line-strong py-3 text-[14px] font-semibold text-muted hover:border-ink hover:text-ink"
-                >
-                  <Plus className="size-4" /> Add a server
-                </button>
-              )}
-
-              {data && data.builtin.length > 0 && (
-                <section className="rounded-xl border border-line bg-raised">
-                  <button
-                    type="button"
-                    onClick={() => setBuiltinOpen((o) => !o)}
-                    aria-expanded={builtinOpen}
-                    className="flex w-full items-center gap-2 px-4 py-3 text-left"
-                  >
-                    <Wrench className="size-4 text-muted" />
-                    <span className="flex-1 text-[14.5px] font-semibold text-ink">Built-in tools and agents</span>
-                    <span className="text-[12.5px] text-faint">{data.builtin.length}</span>
-                    <ChevronDown className={cn('size-4 text-muted transition-transform', builtinOpen && 'rotate-180')} />
-                  </button>
-                  {builtinOpen && (
-                    <ul className="divide-y divide-line border-t border-line px-4">
-                      {data.builtin.map((t) => (
-                        <ToolRow key={t.key} tool={t} onSet={setTool} />
-                      ))}
-                    </ul>
-                  )}
-                </section>
-              )}
-            </div>
-          </motion.aside>
-        </>
-      )}
-    </AnimatePresence>
+        {data && data.builtin.length > 0 && (
+          <section className="rounded-xl border border-line bg-raised">
+            <button
+              type="button"
+              onClick={() => setBuiltinOpen((o) => !o)}
+              aria-expanded={builtinOpen}
+              className="flex w-full items-center gap-2 px-4 py-3 text-left"
+            >
+              <Wrench className="size-4 text-muted" />
+              <span className="flex-1 text-[14.5px] font-semibold text-ink">Built-in tools and agents</span>
+              <span className="text-[12.5px] text-faint">{data.builtin.length}</span>
+              <ChevronDown className={cn('size-4 text-muted transition-transform', builtinOpen && 'rotate-180')} />
+            </button>
+            {builtinOpen && (
+              <ul className="divide-y divide-line border-t border-line px-4">
+                {data.builtin.map((t) => (
+                  <ToolRow key={t.key} tool={t} onSet={setTool} />
+                ))}
+              </ul>
+            )}
+          </section>
+        )}
+      </div>
+    </Sheet>
   );
 }

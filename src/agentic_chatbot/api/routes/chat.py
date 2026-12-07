@@ -39,7 +39,7 @@ async def _prepare_turn(body: ChatRequest, request: Request) -> ChatTurn:
             project_id=body.project_id,
         )
     except TurnError as exc:
-        raise HTTPException(exc.status, exc.message)
+        raise HTTPException(exc.status, exc.message, headers=exc.headers)
 
 
 async def _sse(turn: ChatTurn) -> AsyncIterator[str]:
@@ -71,7 +71,7 @@ async def chat_approve(body: ApproveRequest, request: Request) -> StreamingRespo
         turn = await prepare_resume(_pipeline(request), get_store(), conversation_id=body.conversation_id,
                                     message_id=body.message_id, decisions=dict(body.decisions))
     except TurnError as exc:
-        raise HTTPException(exc.status, exc.message)
+        raise HTTPException(exc.status, exc.message, headers=exc.headers)
     for key in body.always_allow:
         if "/" in key and len(key) <= 200:
             connections.set_tool_setting(key, "auto")

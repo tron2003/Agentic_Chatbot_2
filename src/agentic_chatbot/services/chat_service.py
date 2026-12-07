@@ -33,10 +33,12 @@ from langchain_core.messages import HumanMessage
 from agentic_chatbot.components.llm_loader import describe_llm, get_llm
 from agentic_chatbot.core.context import get_request_id
 from agentic_chatbot.core.scope import build_scope
+from agentic_chatbot.core.tenancy import current_user_id
 from agentic_chatbot.exception.exception import CustomException
 from agentic_chatbot.integrations.webhooks import emit_event
 from agentic_chatbot.pipelines.chatbot_pipeline import ChatbotPipeline
 from agentic_chatbot.prompts.summary_prompt import TITLE_PROMPT
+from agentic_chatbot.services import quotas
 from agentic_chatbot.services.identity_guard import ROUTERS
 from agentic_chatbot.services.store import ChatStore
 from agentic_chatbot.utils.message_builder import message_text, strip_think
@@ -163,6 +165,10 @@ class ChatTurn:
         self.project_id = project_id
         self.interactive = source == "web"
         self.assistant_id = prior["id"] if prior else f"msg_{uuid.uuid4().hex[:20]}"
+        # Who pays for this turn's tokens: captured now, since the stream may finish in another task.
+        self.owner_id = current_user_id()
+        self.usage = quotas.UsageCounter()
+        self._usage_recorded = False
 
     def _approvals(self) -> list[dict]:
         """Decisions so far for this message: earlier ones plus the ones being resumed now."""
@@ -218,7 +224,8 @@ class ChatTurn:
                 scope = await build_scope(self.project_id)
                 async for ev in self.pipeline.stream(self.conversation_id, self.model_message, self.checkpoint_id,
                                                      mode=self.mode, user_id=self.user_id,
-                                                     interactive=self.interactive, resume=self.resume, scope=scope):
+                                                     interactive=self.interactive, resume=self.resume, scope=scope,
+                                                     callbacks=[self.usage]):
                     await queue.put(ev)
                 await queue.put(sentinel)
             except asyncio.CancelledError:
@@ -263,6 +270,7 @@ class ChatTurn:
 
             stored = await self._persist(acc, started)
             persisted = True
+            await self._record_usage()
             yield {"type": "done", "message": stored}
             if acc.pending:
                 return  # answer.completed fires once the paused answer is finished
@@ -288,6 +296,14 @@ class ChatTurn:
             if not persisted and acc.content.strip():
                 # Client stopped the generation: keep what was produced so far.
                 _spawn(self._persist(acc, started, stopped=True))
+            if self.usage.tokens and not self._usage_recorded:
+                self._usage_recorded = True
+                _spawn(quotas.record_tokens(self.owner_id, self.usage.tokens))
+
+    async def _record_usage(self) -> None:
+        if self.usage.tokens and not self._usage_recorded:
+            self._usage_recorded = True
+            await quotas.record_tokens(self.owner_id, self.usage.tokens)
 
     async def _persist(self, acc: _Accumulator, started: float, **flags: Any) -> dict:
         content = acc.content.strip() or ("" if acc.pending else "_No answer was produced._")
@@ -299,10 +315,18 @@ class ChatTurn:
 class TurnError(Exception):
     """A request that can't start a turn (maps to an HTTP status in the API layer)."""
 
-    def __init__(self, status: int, message: str):
+    def __init__(self, status: int, message: str, headers: dict[str, str] | None = None):
         super().__init__(message)
         self.status = status
         self.message = message
+        self.headers = headers
+
+
+async def _check_quota(new_message: bool = True) -> None:
+    try:
+        await quotas.check_chat(new_message=new_message)
+    except quotas.QuotaExceeded as exc:
+        raise TurnError(429, exc.message, {"Retry-After": str(exc.retry_after)}) from None
 
 
 async def prepare_turn(pipeline: ChatbotPipeline, store: ChatStore, *, conversation_id: str | None,
@@ -320,13 +344,16 @@ async def prepare_turn(pipeline: ChatbotPipeline, store: ChatStore, *, conversat
         checkpoint_id = await pipeline.regenerate_checkpoint(conversation_id)
         if not checkpoint_id:
             raise TurnError(409, "There is no answer to regenerate in this conversation.")
+        await _check_quota()
         await store.delete_last_assistant(conversation_id)
+        await quotas.record_message(current_user_id())
         return ChatTurn(pipeline, store, conversation_id=conversation_id, is_new=False, message=None,
                         model_message=None, user_message_id=None, checkpoint_id=checkpoint_id, source=source,
                         user_id=user_id, project_id=existing.get("project_id"))
 
     if not message:
         raise TurnError(422, "Message cannot be empty")
+    await _check_quota()
     if not existing:
         if project_id and not await store.get_project(project_id):
             raise TurnError(404, "That project doesn't exist anymore.")
@@ -346,6 +373,7 @@ async def prepare_turn(pipeline: ChatbotPipeline, store: ChatStore, *, conversat
 
     user_message_id = f"msg_{uuid.uuid4().hex[:20]}"
     await store.add_message(conversation_id, user_message_id, "user", message, metadata)
+    await quotas.record_message(current_user_id())
     return ChatTurn(pipeline, store, conversation_id=conversation_id, is_new=not existing,
                     message=message, model_message=model_message, user_message_id=user_message_id, source=source,
                     mode=mode, user_id=user_id, project_id=project_id)
@@ -391,6 +419,7 @@ async def prepare_resume(pipeline: ChatbotPipeline, store: ChatStore, *, convers
     msg = await _paused_message(store, conversation_id, message_id)
     if not waiting or not msg:
         raise TurnError(409, "Nothing in this conversation is waiting for approval. It may have been answered already.")
+    await _check_quota(new_message=False)  # finishing a paused answer isn't a new message, but uses tokens
     ids = {a["id"] for a in waiting}
     clean = {i: ("approve" if str(decisions.get(i, "")).lower() == "approve" else "decline") for i in ids}
     return ChatTurn(pipeline, store, conversation_id=conversation_id, is_new=False, message=None,

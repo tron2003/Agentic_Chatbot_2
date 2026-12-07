@@ -1,11 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Brain, Cable, Check, ChevronsUpDown, FolderOpen, FolderPlus, Library, LogOut, Monitor, Moon, Pencil, Plus, Search, Sun, Trash2, X } from 'lucide-react';
+import { Check, FolderOpen, FolderPlus, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
+import { AccountMenu } from './AccountMenu';
 import { Logo } from './ui/Marks';
-import { THEME_LABEL, type ThemeChoice } from '@/hooks/useTheme';
-import { useAuth } from '@/lib/auth';
+import type { ThemeChoice } from '@/hooks/useTheme';
 import { useChat } from '@/lib/chat-store';
-import type { Conversation, Integration } from '@/lib/types';
-import { TYPING_SPEEDS } from '@/lib/typing';
+import type { Conversation } from '@/lib/types';
 import { APP_NAME_FALLBACK, cn, dateGroup, type DateGroup } from '@/lib/utils';
 
 const GROUP_ORDER: DateGroup[] = ['Today', 'Yesterday', 'Previous 7 days', 'Previous 30 days', 'Older'];
@@ -93,56 +92,6 @@ function Row({ c, active, onOpen }: { c: Conversation; active: boolean; onOpen: 
         )}
       </div>
     </div>
-  );
-}
-
-function kindLabel(kind: Integration['kind'], app: string): string {
-  return { agent: `Agent ${app} can ask`, inbound: `Lets other apps use ${app}`, webhook: 'Sends events', mcp: 'MCP server' }[kind];
-}
-
-function statusTone(status: string) {
-  if (status === 'ok' || status === 'idle') return 'bg-route-agent';
-  if (status === 'unknown') return 'bg-line-strong';
-  if (status === 'skipped' || status === 'disabled' || status === 'connecting') return 'bg-route-docs';
-  return 'bg-danger';
-}
-
-function Connections() {
-  const { meta, setConnectionsOpen } = useChat();
-  const items = meta?.integrations?.items ?? [];
-  const error = meta?.integrations?.error;
-  const app = meta?.app_name ?? APP_NAME_FALLBACK;
-  return (
-    <section className="px-3 pb-1 pt-1" aria-label="Connections">
-      <div className="flex items-center justify-between pb-1">
-        <h2 className="text-[12.5px] text-faint">Connections</h2>
-        <button
-          type="button"
-          onClick={() => setConnectionsOpen(true)}
-          className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[12px] text-muted hover:bg-ink/[0.05] hover:text-ink"
-        >
-          <Cable className="size-3.5" /> Manage
-        </button>
-      </div>
-      {error ? <p className="text-[12.5px] leading-snug text-danger">{error}</p> : null}
-      {items.length ? (
-        <ul className="space-y-0.5">
-          {items.slice(0, 6).map((i) => (
-            <li key={i.name} className="flex items-center gap-2 py-0.5" title={`${kindLabel(i.kind, app)}: ${i.detail} (${i.status})`}>
-              <span className={cn('size-2 shrink-0 rounded-full', statusTone(i.status))} aria-hidden />
-              <span className="min-w-0 flex-1 truncate text-[13px] text-ink">{i.label}</span>
-              <span className="shrink-0 text-[12px] text-faint">
-                {i.status === 'ok' || i.status === 'idle' ? (i.kind === 'mcp' ? i.detail : i.kind === 'agent' ? 'connected' : 'on') : i.status}
-              </span>
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <button type="button" onClick={() => setConnectionsOpen(true)} className="text-left text-[12.5px] leading-snug text-muted hover:text-ink">
-          Add MCP servers to give {app} more tools.
-        </button>
-      )}
-    </section>
   );
 }
 
@@ -245,39 +194,12 @@ function Projects({ onNavigate }: { onNavigate: () => void }) {
   );
 }
 
-function TypingSpeedControl() {
-  const { typingSpeed, setTypingSpeed } = useChat();
-  return (
-    <section className="px-3 pb-1 pt-1">
-      <h2 id="typing-speed-label" className="pb-1 text-[12.5px] text-faint">
-        Typing speed
-      </h2>
-      <div role="group" aria-labelledby="typing-speed-label" className="flex rounded-control bg-ink/[0.05] p-0.5">
-        {TYPING_SPEEDS.map((s) => (
-          <button
-            key={s.id}
-            type="button"
-            onClick={() => setTypingSpeed(s.id)}
-            aria-pressed={typingSpeed === s.id}
-            title={s.id === 'instant' ? 'Show answers as fast as they arrive' : `About ${s.cps} characters per second`}
-            className={cn(
-              'flex-1 rounded-control py-1 text-[12.5px] transition-colors duration-300',
-              typingSpeed === s.id ? 'bg-raised font-medium text-ink' : 'text-muted hover:text-ink',
-            )}
-          >
-            {s.label}
-          </button>
-        ))}
-      </div>
-    </section>
-  );
-}
-
 export function Sidebar({
   open,
   onClose,
   onOpenLibrary,
   onOpenMemory,
+  onOpenSettings,
   theme,
   onCycleTheme,
 }: {
@@ -285,12 +207,12 @@ export function Sidebar({
   onClose: () => void;
   onOpenLibrary: () => void;
   onOpenMemory: () => void;
+  onOpenSettings: () => void;
   theme: ThemeChoice;
   onCycleTheme: () => void;
 }) {
   const {
-    conversations, conversationsLoaded, activeId, open: openConversation, newChat, searchConversations, scopedDocuments: documents, meta, serverDown,
-    setModelPickerOpen,
+    conversations, conversationsLoaded, activeId, open: openConversation, newChat, searchConversations, meta,
   } = useChat();
   const [query, setQuery] = useState('');
 
@@ -309,10 +231,6 @@ export function Sidebar({
     return GROUP_ORDER.filter((g) => map.has(g)).map((g) => [g, map.get(g)!] as const);
   }, [conversations, query]);
 
-  const ThemeIcon = theme === 'dark' ? Moon : theme === 'light' ? Sun : Monitor;
-  const themeLabel = `${THEME_LABEL[theme]}. Click to change.`;
-  const { user, accounts, signOut } = useAuth();
-  const canPickModel = !accounts || !!user?.is_admin;
 
   return (
     <>
@@ -398,72 +316,8 @@ export function Sidebar({
           )}
         </nav>
 
-        <div className="relative space-y-1 border-t border-line p-3">
-          <button type="button" onClick={onOpenLibrary} className="flex w-full items-center gap-2.5 rounded-[10px] px-3 py-2 text-[14px] text-ink transition-colors duration-300 hover:bg-ink/[0.04]">
-            <Library className="size-4 text-route-docs" strokeWidth={1.6} />
-            Document library
-            <span className="ml-auto text-[12.5px] text-faint">{documents.length || ''}</span>
-          </button>
-          <button
-            type="button"
-            onClick={onOpenMemory}
-            className="flex w-full items-center gap-2.5 rounded-[10px] px-3 py-2 text-[14px] text-ink transition-colors duration-300 hover:bg-ink/[0.04]"
-            title={
-              meta?.memory?.long_term === 'postgres'
-                ? 'What the assistant remembers about you, saved in PostgreSQL'
-                : meta?.memory?.long_term === 'off'
-                  ? 'Long-term memory is switched off'
-                  : 'What the assistant remembers about you (kept in server memory until PostgreSQL is reachable)'
-            }
-          >
-            <Brain className="size-4 text-accent" strokeWidth={1.6} />
-            Memory
-            {meta?.memory?.long_term && meta.memory.long_term !== 'off' && (
-              <span className="ml-auto text-[12px] text-faint">{meta.memory.long_term === 'postgres' ? 'Postgres' : 'in memory'}</span>
-            )}
-          </button>
-          <Connections />
-          <TypingSpeedControl />
-          <div className="mt-1 flex items-center gap-1 rounded-[12px] bg-ink/[0.05] px-1.5 py-0.5">
-            <button
-              type="button"
-              onClick={() => setModelPickerOpen(true)}
-              disabled={serverDown || !meta || !canPickModel}
-              className="group/model flex min-h-[38px] min-w-0 flex-1 items-center gap-2 rounded-lg px-1.5 text-left transition-colors duration-300 disabled:cursor-default"
-              title={
-                meta?.llm_error ??
-                (meta ? `${meta.model.provider}: ${meta.model.model}.${canPickModel ? ' Click to change.' : ' The admin chooses the model.'}` : undefined)
-              }
-              aria-label={meta?.llm_ready ? `Model: ${meta.model.model}. Change model` : 'Choose a model'}
-            >
-              <span
-                className={cn('size-2 shrink-0 rounded-full', serverDown ? 'bg-danger' : meta?.llm_ready ? 'bg-route-agent' : 'bg-route-docs')}
-                aria-hidden
-              />
-              <span className="min-w-0 flex-1 truncate text-[12.5px] text-muted group-hover/model:text-ink">
-                {serverDown ? 'Server unreachable' : meta ? (meta.llm_ready ? meta.model.model : 'Choose a model') : 'Connecting'}
-              </span>
-              {meta && !serverDown && canPickModel && <ChevronsUpDown className="size-3.5 shrink-0 text-faint group-hover/model:text-ink" />}
-            </button>
-            <button type="button" onClick={onCycleTheme} className="rounded-md p-1.5 text-muted transition-colors duration-300 hover:text-ink" aria-label={themeLabel} title={themeLabel}>
-              <ThemeIcon className="size-4" strokeWidth={1.6} />
-            </button>
-          </div>
-          {accounts && user && (
-            <div className="flex items-center gap-2 px-2.5 pt-1">
-              <span className="min-w-0 flex-1 truncate text-[12.5px] text-muted" title={user.email}>
-                {user.name || user.email}
-              </span>
-              <button
-                type="button"
-                onClick={() => void signOut()}
-                className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 text-[12.5px] text-muted transition-colors hover:text-ink"
-              >
-                <LogOut className="size-3.5" strokeWidth={1.6} aria-hidden />
-                Sign out
-              </button>
-            </div>
-          )}
+        <div className="relative border-t border-line p-3">
+          <AccountMenu onOpenLibrary={onOpenLibrary} onOpenMemory={onOpenMemory} onOpenSettings={onOpenSettings} theme={theme} onCycleTheme={onCycleTheme} />
         </div>
       </aside>
     </>

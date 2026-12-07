@@ -153,15 +153,19 @@ class ChatbotPipeline:
     async def stream(self, thread_id: str, message: str | Sequence[BaseMessage] | None = None,
                      checkpoint_id: str | None = None, *, mode: str = "auto",
                      user_id: str | None = None, interactive: bool = False,
-                     resume: Any = None, scope: Scope | None = None) -> AsyncIterator[dict[str, Any]]:
+                     resume: Any = None, scope: Scope | None = None,
+                     callbacks: Sequence[Any] | None = None) -> AsyncIterator[dict[str, Any]]:
         """Run one turn. ``message`` is the new user text, a full message history
         (used for stateless OpenAI-compatible calls), or None to resume a checkpoint.
         ``mode="deep_research"`` forces the Deep research route and a full report.
         ``interactive=True`` lets the agent pause for approval; ``resume`` continues a paused run.
-        ``scope`` limits documents, spreadsheets and instructions to the conversation's project."""
+        ``scope`` limits documents, spreadsheets and instructions to the conversation's project.
+        ``callbacks`` see every model call of the turn (services/quotas.UsageCounter counts tokens)."""
         if scope is not None:
             set_scope(scope)  # the project this turn belongs to; every node and tool reads it (core/scope.py)
         config = self._config(thread_id, checkpoint_id, user_id, interactive)
+        if callbacks:
+            config["callbacks"] = list(callbacks)
         mode = mode if mode in ("auto", "deep_research") else "auto"
         if resume is not None:
             graph_input: Any = Command(resume=resume)

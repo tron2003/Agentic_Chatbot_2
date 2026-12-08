@@ -10,7 +10,7 @@ from agentic_chatbot.core.settings import get_settings
 from agentic_chatbot.core.tenancy import LOCAL_USER
 from agentic_chatbot.services import auth
 from agentic_chatbot.services.auth import SESSION_COOKIE, public_user
-from agentic_chatbot.services.email_sender import email_configured
+from agentic_chatbot.services.email_sender import delivery as email_delivery
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -77,9 +77,9 @@ async def config():
     s = get_settings()
     return {"accounts": s.accounts_enabled, "signup_open": s.auth_signup_open,
             "email_verification": s.auth_require_email_verification, "app_name": s.app_name,
-            "min_password": auth.MIN_PASSWORD,
-            # "log": no SMTP server, so links are written to the backend's log instead of emailed.
-            "email_delivery": "smtp" if email_configured() else "log"}
+            "min_password": auth.MIN_PASSWORD, "contact_email": s.contact_email or None,
+            # "log": no email service, so links are written to the backend's log instead of emailed.
+            "email_delivery": email_delivery()}
 
 
 @router.get("/me")

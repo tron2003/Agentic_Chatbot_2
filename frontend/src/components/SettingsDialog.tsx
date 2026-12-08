@@ -3,11 +3,14 @@
  * (opened from the account menu, or Ctrl+,).
  *
  * General: theme, typing speed, model, today's usage. The library, memory and
- * connections sections say what's there and open their own panels; Account shows
- * who is signed in, the daily limits and Sign out.
+ * connections sections say what's there and open their own panels; Model also holds
+ * your own API keys; Account shows who is signed in, name, password, data download,
+ * account deletion, the daily limits and Sign out.
  */
 import { useEffect, useState, type ReactNode } from 'react';
 import { Brain, Cable, Cpu, Library, LogOut, Settings2, UserRound } from 'lucide-react';
+import { AccountControls } from '@/components/settings/AccountControls';
+import { OwnKeys } from '@/components/settings/OwnKeys';
 import { Dialog } from '@/components/ui/Dialog';
 import type { ThemeChoice } from '@/hooks/useTheme';
 import { api } from '@/lib/api';
@@ -164,7 +167,8 @@ export function SettingsDialog({ open, onClose, section, onSection, theme, onThe
     window.setTimeout(fn, 160);
   };
 
-  const modelLine = serverDown ? 'Server unreachable' : meta ? (meta.llm_ready ? `${meta.model.provider}: ${meta.model.model}` : (meta.llm_error ?? 'No model chosen yet')) : 'Connecting…';
+  const ownKey = meta?.model_source === 'own_key' ? ' · your own key' : '';
+  const modelLine = serverDown ? 'Server unreachable' : meta ? (meta.llm_ready ? `${meta.model.provider}: ${meta.model.model}${ownKey}` : (meta.llm_error ?? 'No model chosen yet')) : 'Connecting…';
 
   return (
     <Dialog
@@ -257,7 +261,14 @@ export function SettingsDialog({ open, onClose, section, onSection, theme, onThe
             {meta?.router_model && (
               <Row label="Routing, titles and summaries" help={`${meta.router_model.provider}: ${meta.router_model.model}`} />
             )}
+            {meta?.model_fallback?.length ? (
+              <Row
+                label="When it's busy"
+                help={`If ${meta.model.provider} is rate limited or down, answers move to ${meta.model_fallback.join(', then ')} automatically.`}
+              />
+            ) : null}
             {!canPickModel && <p className="pt-4 text-[13.5px] text-muted">The admin chooses the model for everyone on this server.</p>}
+            <OwnKeys />
           </>
         )}
 
@@ -341,6 +352,7 @@ export function SettingsDialog({ open, onClose, section, onSection, theme, onThe
             ) : (
               <Row label="Local mode" help="Accounts are off on this server, so everything belongs to one local user." />
             )}
+            {accounts && user ? <AccountControls /> : null}
             {usage ? (
               <div className="space-y-5 pt-5">
                 <p className="text-[13.5px] leading-relaxed text-muted">

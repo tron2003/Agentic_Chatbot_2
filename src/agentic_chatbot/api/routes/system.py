@@ -79,6 +79,7 @@ async def meta(request: Request):
         "model": llm["main"],
         "router_model": llm["router"],
         "model_source": llm["source"],  # "ui" = chosen in the model picker, "env" = from .env / config.yaml
+        "model_fallback": llm["fallback"],  # providers tried next when the main one is busy (LLM_FALLBACK)
         "llm_ready": llm["configured"],
         "llm_error": llm["error"],
         "auth_required": bool(settings.api_key_set),

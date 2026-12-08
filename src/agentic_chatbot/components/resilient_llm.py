@@ -1,0 +1,477 @@
+"""
+A chat model that survives rate limits and provider outages.
+
+``FallbackChatModel`` wraps an ordered list of real chat models ("candidates",
+for example OpenRouter free → Groq free → Gemini free) and looks like one
+model to the rest of the app: nodes call ``ainvoke``, ``bind_tools`` and
+streaming exactly as before.
+
+For each call it walks the candidates in order and skips the ones that can't
+answer right now:
+
+* **Circuit breaker, per provider.** A 429 opens the breaker for the provider's
+  ``Retry-After`` (else 60 s); a rejected key or missing model for 10 minutes;
+  three timeouts or server errors in a row for 30 s, doubling up to 5 minutes.
+  While open, the provider is skipped without spending a request on it. After
+  the cooldown one call is let through ("half-open"): success closes it.
+* **Shared daily budget, per provider** (``LLM_DAILY_LIMITS``). Calls on the
+  server's own keys are counted per UTC day in Postgres (``chatbot_usage``,
+  user id ``provider:<name>``), so a provider is skipped once its free tier is
+  used up instead of answering 429 all evening. Users' own keys don't count.
+* **Timeouts.** Every call has the provider's request timeout; a stream that
+  sends nothing within ``LLM_FIRST_TOKEN_TIMEOUT_SECONDS`` moves on.
+* **Retries with backoff.** Model calls have no side effects, so retrying them
+  is safe. Rather than retrying one busy provider, the chain moves to the next
+  one at once; only when every candidate failed for a temporary reason does it
+  wait (1 s, 2 s…) and go round again, ``LLM_FALLBACK_ROUNDS`` times in all.
+  Tools are never retried here: they run outside the model call.
+* **Streaming.** A provider that fails before its first token is skipped like
+  any other. One that fails mid-answer can't be swapped without repeating text,
+  so the turn ends with ``ModelStreamInterrupted`` and keeps the partial answer.
+
+When nothing can answer, ``ModelsBusyError`` (HTTP 503) tells the user when to
+try again and that their own API key avoids the shared limits. Errors that
+aren't temporary (a request too long for any model) are re-raised as they are.
+
+Breaker state is per process: with one instance on Render that is all of it;
+with several, each instance learns about an outage on its own first failure,
+which costs one request each. The daily budget is shared through Postgres.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+from collections.abc import AsyncIterator, Callable, Iterator, Sequence
+from dataclasses import dataclass, field, replace
+from datetime import UTC, date, datetime
+from typing import Any
+
+from langchain_core.callbacks import AsyncCallbackManagerForLLMRun, CallbackManagerForLLMRun
+from langchain_core.language_models import BaseChatModel
+from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage
+from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResult
+from pydantic import ConfigDict
+
+from agentic_chatbot.core.settings import get_settings
+from agentic_chatbot.exception.exception import LLMConfigError, ModelsBusyError, ModelStreamInterrupted
+
+logger = logging.getLogger(__name__)
+
+TRANSIENT = {"rate_limit", "timeout", "unavailable"}         # worth another round after a pause
+PROVIDER_PROBLEMS = TRANSIENT | {"auth", "missing_model"}    # the provider, not the request: say "busy"
+
+
+# ── classifying failures ─────────────────────────────────────────────────────
+
+def _status(exc: BaseException) -> int | None:
+    for obj in (exc, getattr(exc, "response", None)):
+        code = getattr(obj, "status_code", None)
+        if isinstance(code, int):
+            return code
+    return None
+
+
+def _retry_after(exc: BaseException) -> float | None:
+    headers = getattr(getattr(exc, "response", None), "headers", None) or {}
+    try:
+        value = headers.get("retry-after") or headers.get("Retry-After")
+        return max(1.0, float(value)) if value else None
+    except (TypeError, ValueError):
+        return None
+
+
+def classify(exc: BaseException) -> tuple[str, float | None]:
+    """(kind, retry-after seconds). Kinds: rate_limit, timeout, unavailable, auth, missing_model,
+    bad_request, error. The first three are temporary."""
+    name = type(exc).__name__
+    status = _status(exc)
+    text = str(exc).lower()
+    if isinstance(exc, (TimeoutError, asyncio.TimeoutError)) or "Timeout" in name:
+        return "timeout", None
+    if status == 429 or "RateLimit" in name or "rate limit" in text:
+        return "rate_limit", _retry_after(exc)
+    if status in (401, 403) or "Authentication" in name or "PermissionDenied" in name:
+        return "auth", None
+    if status == 404 or ("NotFound" in name and "model" in text):
+        return "missing_model", None
+    if (status is not None and status >= 500) or any(
+            s in name for s in ("InternalServer", "ServiceUnavailable", "APIConnection", "Connect")):
+        return "unavailable", None
+    if isinstance(exc, (ConnectionError, OSError)):
+        return "unavailable", None
+    if status == 400 or "BadRequest" in name:
+        return "bad_request", None
+    return "error", None
+
+
+# ── circuit breaker ──────────────────────────────────────────────────────────
+
+@dataclass
+class _Breaker:
+    failures: int = 0
+    open_until: float = 0.0
+    cooldown: float = 0.0
+    last_kind: str = ""
+
+
+class CircuitBreakers:
+    """Per-provider breakers (per process). ``clock`` is injectable for tests."""
+
+    FAILURES_TO_OPEN = 3
+    BASE_COOLDOWN, MAX_COOLDOWN = 30.0, 300.0
+    RATE_LIMIT_COOLDOWN, CONFIG_COOLDOWN = 60.0, 600.0
+
+    def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
+        self._clock = clock
+        self._state: dict[str, _Breaker] = {}
+
+    def wait_seconds(self, key: str) -> float:
+        """0 when calls may go through (closed, or half-open after the cooldown)."""
+        b = self._state.get(key)
+        return max(0.0, b.open_until - self._clock()) if b else 0.0
+
+    def success(self, key: str) -> None:
+        self._state.pop(key, None)
+
+    def failure(self, key: str, kind: str, retry_after: float | None = None) -> None:
+        b = self._state.setdefault(key, _Breaker())
+        b.last_kind = kind
+        now = self._clock()
+        if kind == "rate_limit":
+            b.open_until = now + (retry_after or self.RATE_LIMIT_COOLDOWN)
+        elif kind in ("auth", "missing_model"):
+            b.open_until = now + self.CONFIG_COOLDOWN
+        elif kind in ("timeout", "unavailable", "error"):
+            b.failures += 1
+            if b.failures >= self.FAILURES_TO_OPEN:
+                b.cooldown = min(self.MAX_COOLDOWN, b.cooldown * 2 if b.cooldown else self.BASE_COOLDOWN)
+                b.open_until = now + b.cooldown
+                b.failures = 0
+        # bad_request: the request, not the provider, was the problem; no penalty.
+
+    def snapshot(self) -> dict[str, dict[str, Any]]:
+        return {k: {"open_for_s": round(self.wait_seconds(k)), "last": b.last_kind}
+                for k, b in self._state.items() if self.wait_seconds(k) > 0}
+
+    def reset(self) -> None:
+        self._state.clear()
+
+
+breakers = CircuitBreakers()
+
+
+# ── shared daily budget ──────────────────────────────────────────────────────
+
+def daily_limits() -> dict[str, int]:
+    out: dict[str, int] = {}
+    for part in get_settings().llm_daily_limits.split(","):
+        name, _, value = part.partition("=")
+        try:
+            if name.strip() and int(value) > 0:
+                out[name.strip().lower()] = int(value)
+        except ValueError:
+            logger.warning("Ignoring bad LLM_DAILY_LIMITS entry %r", part)
+    return out
+
+
+def _today() -> date:
+    return datetime.now(UTC).date()
+
+
+def seconds_to_midnight_utc() -> int:
+    now = datetime.now(UTC)
+    return max(60, 86400 - (now.hour * 3600 + now.minute * 60 + now.second))
+
+
+class DailyBudget:
+    """Counts calls on the server's keys per provider per UTC day, in the chat store.
+
+    The count is kept in memory and read from the store once per provider per day, then every call is
+    written through (fire and forget), so the check costs nothing on the hot path. Several instances may
+    each overshoot by a few calls before they re-read; good enough for a free-tier guard.
+    """
+
+    def __init__(self) -> None:
+        self._counts: dict[tuple[str, date], int] = {}
+
+    @staticmethod
+    def _store_id(provider: str) -> str:
+        return f"provider:{provider}"
+
+    async def used(self, provider: str) -> int:
+        day = _today()
+        if (provider, day) not in self._counts:
+            try:
+                from agentic_chatbot.services.store import get_store
+
+                row = await get_store().get_usage(self._store_id(provider), day)
+                self._counts[(provider, day)] = int(row.get("messages") or 0)
+            except Exception as exc:  # noqa: BLE001 - never block an answer on the counter
+                logger.warning("Couldn't read today's calls for %s: %s", provider, exc)
+                self._counts[(provider, day)] = 0
+        return self._counts[(provider, day)]
+
+    async def allow(self, provider: str) -> bool:
+        limit = daily_limits().get(provider)
+        return not limit or await self.used(provider) < limit
+
+    async def record(self, provider: str) -> None:
+        if provider not in daily_limits():
+            return
+        day = _today()
+        self._counts[(provider, day)] = await self.used(provider) + 1
+        try:
+            from agentic_chatbot.services.store import get_store
+
+            await get_store().add_usage(self._store_id(provider), day, messages=1)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Couldn't record a call for %s: %s", provider, exc)
+
+    def reset(self) -> None:
+        self._counts.clear()
+
+
+budget = DailyBudget()
+
+
+# ── the model ────────────────────────────────────────────────────────────────
+
+@dataclass(frozen=True)
+class Candidate:
+    provider: str                 # openrouter | groq | gemini | claude | …
+    model: str
+    runnable: Any                 # a chat model, or one with tools bound
+    breaker_key: str = ""         # defaults to the provider; users' keys get their own
+    shared: bool = True           # on the server's keys: counts against the daily budget
+    label: str = field(default="", compare=False)
+
+    @property
+    def key(self) -> str:
+        return self.breaker_key or self.provider
+
+    @property
+    def name(self) -> str:
+        return self.label or f"{self.provider}:{self.model}"
+
+
+class _Outcome:
+    """What happened to each candidate in one call, for the log line and the final error."""
+
+    def __init__(self) -> None:
+        self.tried: list[str] = []
+        self.skipped: list[str] = []
+        self.transient = False         # this round: a temporary failure, so another round may help
+        self.provider_problem = False  # any round: a provider (not the request) failed
+        self.budget_out = False
+        self.last: BaseException | None = None
+
+    def summary(self) -> str:
+        return f"tried {self.tried or 'none'}, skipped {self.skipped or 'none'}"
+
+
+class FallbackChatModel(BaseChatModel):
+    """One chat model on the outside, an ordered list of providers on the inside (see module docstring)."""
+
+    candidates: list[Any]
+    own_keys: bool = False  # the user's own keys: the busy message says so
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+
+    @property
+    def _llm_type(self) -> str:
+        return "fallback-chain"
+
+    @property
+    def _identifying_params(self) -> dict[str, Any]:
+        return {"chain": [c.name for c in self.candidates]}
+
+    @property
+    def model_name(self) -> str:  # what the UI shows as "the model": the first choice
+        return self.candidates[0].model if self.candidates else ""
+
+    def bind_tools(self, tools: Sequence[Any], **kwargs: Any) -> FallbackChatModel:  # type: ignore[override]
+        bound = [replace(c, runnable=c.runnable.bind_tools(tools, **kwargs)) for c in self.candidates]
+        return FallbackChatModel(candidates=bound, own_keys=self.own_keys)
+
+    # ── choosing ──
+    async def _usable(self, c: Candidate, out: _Outcome) -> bool:
+        if breakers.wait_seconds(c.key) > 0:
+            out.skipped.append(f"{c.provider} (cooling down)")
+            return False
+        if c.shared and not await budget.allow(c.provider):
+            out.skipped.append(f"{c.provider} (daily budget used)")
+            out.budget_out = True
+            return False
+        return True
+
+    def _failed(self, c: Candidate, exc: BaseException, out: _Outcome) -> None:
+        kind, retry_after = classify(exc)
+        breakers.failure(c.key, kind, retry_after)
+        out.last = exc
+        out.transient = out.transient or kind in TRANSIENT
+        out.provider_problem = out.provider_problem or kind in PROVIDER_PROBLEMS
+        logger.warning("Model call failed on %s (%s): %s", c.name, kind, str(exc)[:200])
+
+    def _give_up(self, out: _Outcome) -> BaseException:
+        logger.error("No model could answer: %s", out.summary())
+        if out.last is not None and not out.provider_problem and not out.budget_out:
+            return out.last  # not a capacity problem (e.g. too long for every model): report it as it is
+        waits = [breakers.wait_seconds(c.key) for c in self.candidates]
+        retry = int(min(waits)) if any(waits) else 60
+        if out.budget_out and not out.tried:
+            retry = seconds_to_midnight_utc()
+            message = ("Today's free model allowance on this server is used up. It resets at midnight UTC. "
+                       "Add your own API key in Settings → Model to keep chatting now.")
+        elif self.own_keys:
+            message = ("Your API keys couldn't answer right now (rate limited, rejected or the provider is down). "
+                       "Check them in Settings → Model, or try again in a few minutes.")
+        else:
+            message = None  # ModelsBusyError's default text
+        return ModelsBusyError(f"All models failed: {out.summary()}", retry_after=max(1, retry),
+                               public_message=message)
+
+    async def _rounds(self) -> AsyncIterator[tuple[int, _Outcome]]:
+        rounds = max(1, int(get_settings().llm_fallback_rounds))
+        out = _Outcome()
+        for n in range(rounds):
+            yield n, out
+            if not out.transient or n == rounds - 1:
+                return
+            await _backoff(min(4.0, 2.0 ** n))  # 1 s, 2 s, 4 s
+
+    # ── calling ──
+    async def _agenerate(self, messages: list[BaseMessage], stop: list[str] | None = None,
+                         run_manager: AsyncCallbackManagerForLLMRun | None = None, **kwargs: Any) -> ChatResult:
+        call_kwargs = {**kwargs, **({"stop": stop} if stop else {})}
+        timeout = _call_timeout()
+        async for _, out in self._rounds():
+            out.transient = False
+            for c in self.candidates:
+                if not await self._usable(c, out):
+                    continue
+                out.tried.append(c.provider)
+                if c.shared:
+                    await budget.record(c.provider)
+                try:
+                    message = await asyncio.wait_for(c.runnable.ainvoke(messages, **call_kwargs), timeout)
+                except asyncio.CancelledError:
+                    raise
+                except LLMConfigError:
+                    raise
+                except Exception as exc:  # noqa: BLE001 - classified and moved past
+                    self._failed(c, exc, out)
+                    continue
+                breakers.success(c.key)
+                return ChatResult(generations=[ChatGeneration(message=_mark(message, c, out))])
+        raise self._give_up(out)
+
+    async def _astream(self, messages: list[BaseMessage], stop: list[str] | None = None,
+                       run_manager: AsyncCallbackManagerForLLMRun | None = None,
+                       **kwargs: Any) -> AsyncIterator[ChatGenerationChunk]:
+        call_kwargs = {**kwargs, **({"stop": stop} if stop else {})}
+        first_timeout = max(1.0, float(get_settings().llm_first_token_timeout_seconds))
+        async for _, out in self._rounds():
+            out.transient = False
+            for c in self.candidates:
+                if not await self._usable(c, out):
+                    continue
+                out.tried.append(c.provider)
+                if c.shared:
+                    await budget.record(c.provider)
+                stream = c.runnable.astream(messages, **call_kwargs)
+                sent = False
+                try:
+                    try:
+                        first = await asyncio.wait_for(stream.__anext__(), first_timeout)
+                    except StopAsyncIteration:
+                        breakers.success(c.key)
+                        return
+                    sent = True
+                    yield ChatGenerationChunk(message=_chunk(first, c, out, first=True))
+                    async for chunk in stream:
+                        yield ChatGenerationChunk(message=_chunk(chunk, c, out))
+                except asyncio.CancelledError:
+                    raise
+                except LLMConfigError:
+                    raise
+                except Exception as exc:  # noqa: BLE001
+                    self._failed(c, exc, out)
+                    if sent:
+                        raise ModelStreamInterrupted(f"{c.name} failed mid-stream: {exc}") from exc
+                    continue
+                finally:
+                    await _close(stream)
+                breakers.success(c.key)
+                return
+        raise self._give_up(out)
+
+    def _generate(self, messages: list[BaseMessage], stop: list[str] | None = None,
+                  run_manager: CallbackManagerForLLMRun | None = None, **kwargs: Any) -> ChatResult:
+        """Synchronous calls (rare: scripts, the health check). Same order and breakers; no shared budget
+        bookkeeping, which needs the event loop."""
+        call_kwargs = {**kwargs, **({"stop": stop} if stop else {})}
+        out = _Outcome()
+        for c in self.candidates:
+            if breakers.wait_seconds(c.key) > 0:
+                out.skipped.append(c.provider)
+                continue
+            out.tried.append(c.provider)
+            try:
+                message = c.runnable.invoke(messages, **call_kwargs)
+            except LLMConfigError:
+                raise
+            except Exception as exc:  # noqa: BLE001
+                self._failed(c, exc, out)
+                continue
+            breakers.success(c.key)
+            return ChatResult(generations=[ChatGeneration(message=_mark(message, c, out))])
+        raise self._give_up(out)
+
+    def _stream(self, *args: Any, **kwargs: Any) -> Iterator[ChatGenerationChunk]:
+        """Synchronous streaming: one chunk with the whole answer (text only; tool calls use ainvoke)."""
+        msg = self._generate(*args, **kwargs).generations[0].message
+        yield ChatGenerationChunk(message=AIMessageChunk(content=msg.content, response_metadata=msg.response_metadata))
+
+
+async def _backoff(seconds: float) -> None:
+    """The wait between rounds (its own function so tests can skip it)."""
+    await asyncio.sleep(seconds)
+
+
+def _call_timeout() -> float:
+    from agentic_chatbot.core.settings import config_section
+
+    return float(config_section("llm").get("request_timeout_seconds", 120)) + 5  # the client's own timeout first
+
+
+def _served(c: Candidate, out: _Outcome) -> dict[str, Any]:
+    meta: dict[str, Any] = {"served_by": c.name}
+    if len(out.tried) > 1:
+        meta["fallback_from"] = out.tried[:-1]
+        logger.info("Answered by %s after %s", c.name, ", ".join(out.tried[:-1]))
+    return meta
+
+
+def _mark(message: Any, c: Candidate, out: _Outcome) -> AIMessage:
+    if not isinstance(message, AIMessage):
+        message = AIMessage(content=getattr(message, "content", str(message)))
+    message.response_metadata = {**(message.response_metadata or {}), **_served(c, out)}
+    return message
+
+
+def _chunk(chunk: Any, c: Candidate, out: _Outcome, first: bool = False) -> AIMessageChunk:
+    if not isinstance(chunk, AIMessageChunk):
+        chunk = AIMessageChunk(content=getattr(chunk, "content", str(chunk)))
+    if first:
+        chunk.response_metadata = {**(chunk.response_metadata or {}), **_served(c, out)}
+    return chunk
+
+
+async def _close(stream: Any) -> None:
+    aclose = getattr(stream, "aclose", None)
+    if aclose is not None:
+        try:
+            await aclose()
+        except Exception:  # noqa: BLE001 - closing a failed stream
+            pass

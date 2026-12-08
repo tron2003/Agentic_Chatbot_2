@@ -26,7 +26,7 @@ def fake_catalog(monkeypatch):
     fetchers = {p: listed for p in model_catalog.ORDER}
     fetchers["ollama"] = unreachable
     monkeypatch.setattr(model_catalog, "FETCHERS", fetchers)
-    for key in ("OPENROUTER_API_KEY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY"):
+    for key in ("OPENROUTER_API_KEY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GROQ_API_KEY", "GEMINI_API_KEY"):
         monkeypatch.setenv(key, "")
     reset_caches()
     yield
@@ -37,8 +37,9 @@ def test_catalog_lists_providers_and_says_what_is_missing(client, fake_catalog):
     body = client.get("/api/models").json()
     assert body["current"]["source"] == "env" and body["current"]["main"]["provider"] == "demo"
     by_id = {p["id"]: p for p in body["providers"]}
-    assert set(by_id) == {"openrouter", "ollama", "claude", "openai", "local", "demo"}
+    assert set(by_id) == {"openrouter", "groq", "gemini", "ollama", "claude", "openai", "local", "demo"}
     assert by_id["openrouter"]["configured"] is False and "OPENROUTER_API_KEY" in by_id["openrouter"]["needs"]
+    assert by_id["groq"]["configured"] is False and "GROQ_API_KEY" in by_id["groq"]["needs"]
     assert by_id["ollama"]["error"].startswith("Couldn't reach Ollama")
     # An unreachable provider still offers its configured default.
     assert by_id["ollama"]["models"][0]["id"] == by_id["ollama"]["default_model"]

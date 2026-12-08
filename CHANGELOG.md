@@ -1,5 +1,46 @@
 # Changelog
 
+## Unreleased: Phase 1, model fallback, your own keys, account self-service, Brevo email (2026-12-08)
+
+### Added: a model fallback chain that survives rate limits and outages (`components/resilient_llm.py`)
+- `FallbackChatModel` wraps an ordered list of providers and looks like one chat model: `ainvoke`, streaming, `bind_tools` and structured output work as before. `get_llm()` returns it when `LLM_FALLBACK` is set (e.g. `groq,gemini`) or the chosen provider has a daily budget; otherwise the plain model, exactly as before.
+- **Circuit breaker per provider:** a 429 pauses it for its `Retry-After` (else 60 s); a rejected key or missing model for 10 minutes; three timeouts or server errors in a row for 30 s, doubling up to 5 minutes. Half-open after the cooldown.
+- **Shared daily budget** (`LLM_DAILY_LIMITS`, default `openrouter=1000,groq=1000,gemini=200`): calls on the server's keys are counted per provider per UTC day in `chatbot_usage` (user id `provider:<name>`), so a provider is skipped once its free tier is used instead of answering 429.
+- **Timeouts and retries:** the provider's request timeout on every call; a stream that sends nothing within `LLM_FIRST_TOKEN_TIMEOUT_SECONDS` (30) moves on. Clients in a chain don't retry themselves (`max_retries=0`): the chain hands over at once, and only when every provider failed for a temporary reason does it wait 1 s, 2 s and go round again (`LLM_FALLBACK_ROUNDS`, 2).
+- **Streaming:** a provider that fails before its first token is skipped; one that fails mid-answer ends the turn with `MODEL_INTERRUPTED` and keeps the partial answer (switching would repeat text).
+- When nothing can answer: `MODELS_BUSY` (503) with when to retry, or "today's free allowance is used up, resets at midnight UTC". Errors that aren't the provider's fault (a request too long for every model) are reported as before.
+- Answers record `served_by` and `fallback_from` in the message's response metadata; the log says "Answered by groq:… after openrouter".
+- Groq and Gemini are new providers (OpenAI-compatible): in `config.yaml`, the model picker (`/api/models` lists their models) and as fallbacks. `GROQ_API_KEY`, `GEMINI_API_KEY`, `GROQ_MODEL`, `GEMINI_MODEL`.
+- `/api/meta` has `model_fallback`; Settings → Model says where answers go when the main model is busy.
+
+### Added: your own API keys (`services/user_keys.py`)
+- Settings → Model → Your own API keys: save a key for OpenRouter, Groq or Gemini (and a model). Your turns then run on your keys, in that order, never on the server's keys or shared budget, and your daily token limit doesn't apply (the message limit still does).
+- Encrypted at rest with Fernet under a key derived from `USER_KEYS_SECRET`; the database holds only ciphertext and the last four characters. Keys are never returned, logged or put in an error. Each key gets its own circuit breaker, so one user's bad key never pauses a provider for everyone.
+- `USER_KEYS_SECRET` unset: generated into the workspace in development; the feature is off in production until it is set. A changed secret makes saved keys unreadable: they are skipped and shown as "add it again".
+- Works without accounts too (the local user), for the offline Windows app.
+- `GET/PUT/DELETE /api/account/keys[/{provider}]`; table `chatbot_user_keys`.
+
+### Added: account self-service (`services/account.py`, `/api/account`)
+- Change your name; change your password (needs the current one; this browser stays signed in, every other session ends).
+- Download your data: chats with messages, projects, the document list and memories as one JSON file, with no password hash, keys or vectors.
+- Delete your account (password + typing DELETE): chats and their LangGraph checkpoints, documents (vectors, rows, spreadsheet copies), projects, memories, usage, saved keys, sessions, one-time tokens and the user row. It runs as that user, so the usual owner filters decide what is removed. The admin can't delete their account while other accounts exist; the last account can, and the next sign-up becomes admin.
+- Session only: API keys (which act as the admin) get 403, so a script can never delete the admin's account.
+- Settings → Account and usage has Name, Password, Download your data and Delete account.
+
+### Added: Privacy, Terms and account-deletion pages
+- `/privacy`, `/terms` and `/delete-account` open for everyone, signed in or not (the Play Store asks for the deletion page). Plain language, only what the app really does. `CONTACT_EMAIL` is shown on them (also in `/api/auth/config`). The landing page footer links to all three.
+
+### Added: email through Brevo's HTTP API
+- `BREVO_API_KEY` sends confirm and reset emails over HTTPS (port 443), for hosts that block SMTP ports such as Render's free tier. Free: 300 emails a day, no domain needed (verify `EMAIL_FROM` as a sender in Brevo). Takes priority over `SMTP_HOST`. `EMAIL_FROM` may be `me@gmail.com` or `Reittiä <me@gmail.com>`; `EMAIL_FROM_NAME` overrides the name.
+- `/api/auth/config` reports `email_delivery: brevo | smtp | log`.
+
+### Fixed
+- The export download crashed on "Reittiä": HTTP headers must be ASCII, so the file name is now `reittia-export-<date>.json`.
+
+### Tests
+- `tests/test_phase1.py` (27): failure classes, breaker timings, fallback on 429, request errors reported as they are, busy and budget messages, backoff rounds, budget shared through the store, streaming fallback before the first token, mid-stream interruption, first-token timeout, tools bound on every provider, tokens reaching callbacks, the factory's wrapping rules, encrypted keys never returned, own keys only for their request, the production secret rule, a changed secret, the token limit with own keys, password change, export without secrets, deleting only your own data, the admin rule, API keys refused, and Brevo before SMTP without raising.
+- `frontend/src/lib/legal.test.ts` (2). Totals: pytest 262, vitest 62.
+
 ## Unreleased: daily limits, a faster first load, shared sheets and dialogs (2026-12-07)
 
 ### Added: per-user daily limits (`services/quotas.py`)

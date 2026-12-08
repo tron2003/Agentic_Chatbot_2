@@ -169,7 +169,9 @@ export interface Meta {
   model: { provider: string; model: string };
   router_model: { provider: string; model: string };
   /** "ui" when chosen in the model picker, "env" when it comes from .env / config.yaml. */
-  model_source?: 'ui' | 'env';
+  model_source?: 'ui' | 'env' | 'own_key';
+  /** Providers tried next when the main model is busy or rate limited (LLM_FALLBACK on the server). */
+  model_fallback?: string[];
   llm_ready: boolean;
   llm_error: string | null;
   auth_required: boolean;
@@ -326,6 +328,39 @@ export interface Usage {
   upload_mb: UsageItem;
   documents: UsageItem;
   storage_mb: UsageItem;
+}
+
+/** GET /api/account: the signed-in user and what they may do with their account. */
+export interface AccountInfo {
+  user: { id: string; email: string; name: string; is_admin: boolean; email_verified: boolean } | null;
+  can_delete: boolean;
+  own_keys: { available: boolean; reason: string | null };
+}
+
+/** A provider a user can bring their own key for. */
+export interface KeyProvider {
+  id: string;
+  label: string;
+  default_model: string;
+  keys_url: string;
+}
+
+/** A saved key, as the server shows it: never the key itself. */
+export interface OwnKey {
+  provider: string;
+  label: string;
+  last4: string;
+  model: string;
+  /** false when the server's secret changed and the key must be added again. */
+  readable: boolean;
+  created_at?: string;
+}
+
+export interface OwnKeys {
+  available: boolean;
+  reason: string | null;
+  providers: KeyProvider[];
+  keys: OwnKey[];
 }
 
 export const ROUTE_LABEL: Record<Route, string> = {

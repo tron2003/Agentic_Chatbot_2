@@ -1,4 +1,5 @@
 import type {
+  AccountInfo,
   ChatMode,
   ConnectionServer,
   ConnectionsInfo,
@@ -8,6 +9,8 @@ import type {
   MemoryItem,
   MemoryList,
   Meta,
+  OwnKey,
+  OwnKeys,
   ModelCatalog,
   ModelChoice,
   ModelCurrent,
@@ -156,6 +159,39 @@ export const api = {
   removeMemory: (id: string) => request<void>(`/api/memory/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   clearMemories: () => request<{ deleted: number }>('/api/memory?confirm=true', { method: 'DELETE' }),
   usage: () => request<Usage>('/api/usage'),
+  account: () => request<AccountInfo>('/api/account'),
+  renameAccount: (name: string) =>
+    request<{ user: AccountInfo['user'] }>('/api/account', { method: 'PATCH', body: JSON.stringify({ name }) }),
+  changePassword: (current_password: string, new_password: string) =>
+    request<{ user: AccountInfo['user'] }>('/api/account/password', {
+      method: 'POST',
+      body: JSON.stringify({ current_password, new_password }),
+    }),
+  deleteAccount: (password: string) =>
+    request<{ deleted: boolean }>('/api/account/delete', { method: 'POST', body: JSON.stringify({ password, confirm: 'DELETE' }) }),
+  /** Everything in the account as a JSON file (no passwords or keys). */
+  async exportAccount(): Promise<{ filename: string; blob: Blob }> {
+    let res: Response;
+    try {
+      res = await fetch(`${API_URL}/api/account/export`, { headers: headers() });
+    } catch {
+      throw new ApiError("Can't reach the server. Is the backend running?", 0, 'NETWORK');
+    }
+    if (!res.ok) throw await toError(res);
+    const disposition = res.headers.get('content-disposition') ?? '';
+    const filename = /filename="([^"]+)"/.exec(disposition)?.[1] ?? 'account-export.json';
+    return { filename, blob: await res.blob() };
+  },
+  ownKeys: () => request<OwnKeys>('/api/account/keys'),
+  saveOwnKey: (provider: string, api_key: string, model: string) =>
+    request<OwnKey>(`/api/account/keys/${encodeURIComponent(provider)}`, {
+      method: 'PUT',
+      body: JSON.stringify({ api_key, model }),
+    }),
+  /** The chat models the saved key can use today (asked from the provider). */
+  ownKeyModels: (provider: string) =>
+    request<{ provider: string; models: string[] }>(`/api/account/keys/${encodeURIComponent(provider)}/models`),
+  removeOwnKey: (provider: string) => request<void>(`/api/account/keys/${encodeURIComponent(provider)}`, { method: 'DELETE' }),
   connections: () => request<ConnectionsInfo>('/api/connections'),
   testConnection: (draft: ServerDraft) =>
     request<{ status: ConnectionServer['status']; detail: string; tools: ConnectionTool[] }>('/api/connections/test', {

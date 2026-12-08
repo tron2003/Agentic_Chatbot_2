@@ -15,7 +15,7 @@ from agentic_chatbot.services.model_selection import clear_selection, save_selec
 
 router = APIRouter(prefix="/api", tags=["models"], dependencies=[Depends(authenticate)])
 
-Provider = Literal["openrouter", "ollama", "claude", "openai", "local", "demo"]
+Provider = Literal["openrouter", "groq", "gemini", "ollama", "claude", "openai", "local", "demo"]
 
 
 class ModelChoice(BaseModel):

@@ -170,8 +170,9 @@ export function Landing({ onNavigate }: { onNavigate: (view: PublicView) => void
         <div className="mx-auto flex max-w-[1200px] flex-wrap justify-between gap-4 text-[14px] text-muted">
           <span>{name} · Answers can be wrong. Check the sources for anything important.</span>
           <span className="flex gap-6">
-            <a href="#privacy" className="hover:text-ink">Privacy</a>
-            <a href="#terms" className="hover:text-ink">Terms</a>
+            <a href="/privacy" className="hover:text-ink">Privacy</a>
+            <a href="/terms" className="hover:text-ink">Terms</a>
+            <a href="/delete-account" className="hover:text-ink">Delete account</a>
           </span>
         </div>
       </footer>

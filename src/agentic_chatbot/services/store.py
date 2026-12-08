@@ -156,6 +156,22 @@ class ChatStore(ABC):
     @abstractmethod
     async def add_usage(self, user_id: str, day: date, *, messages: int = 0, tokens: int = 0,
                         upload_bytes: int = 0) -> dict: ...
+    @abstractmethod
+    async def delete_usage(self, user_id: str) -> int: ...
+
+    # account deletion: the user row, with its sessions, one-time tokens and saved API keys.
+    # Removes the keys even when there is no user row (the local user), and then returns False.
+    @abstractmethod
+    async def delete_user(self, user_id: str) -> bool: ...
+
+    # users' own model API keys (services/user_keys.py); only ciphertext is stored
+    @abstractmethod
+    async def set_user_key(self, user_id: str, provider: str, ciphertext: str, last4: str, model: str) -> None: ...
+    @abstractmethod
+    async def list_user_keys(self, user_id: str) -> list[dict]:
+        """[{provider, ciphertext, last4, model, created_at}], oldest first."""
+    @abstractmethod
+    async def delete_user_key(self, user_id: str, provider: str) -> bool: ...
 
 
 def _usage_row(messages: int = 0, tokens: int = 0, upload_bytes: int = 0) -> dict:
@@ -183,6 +199,7 @@ class MemoryStore(ChatStore):
         self._sessions: dict[str, dict] = {}
         self._tokens: dict[str, dict] = {}
         self._usage: dict[tuple[str, date], dict] = {}
+        self._user_keys: dict[tuple[str, str], dict] = {}
         self._lock = asyncio.Lock()
 
     def _conv_row(self, conversation_id: str) -> dict | None:
@@ -456,6 +473,36 @@ class MemoryStore(ChatStore):
         row["upload_bytes"] += int(upload_bytes)
         return dict(row)
 
+    async def delete_usage(self, user_id: str) -> int:
+        keys = [k for k in self._usage if k[0] == user_id]
+        for k in keys:
+            del self._usage[k]
+        return len(keys)
+
+    async def delete_user(self, user_id: str) -> bool:
+        for k in [k for k in self._user_keys if k[0] == user_id]:
+            del self._user_keys[k]
+        if self._users.pop(user_id, None) is None:
+            return False
+        await self.delete_user_sessions(user_id)
+        for k in [k for k, t in self._tokens.items() if t["user_id"] == user_id]:
+            del self._tokens[k]
+        return True
+
+    async def set_user_key(self, user_id: str, provider: str, ciphertext: str, last4: str, model: str) -> None:
+        old = self._user_keys.get((user_id, provider))
+        self._user_keys[(user_id, provider)] = {
+            "provider": provider, "ciphertext": ciphertext, "last4": last4, "model": model,
+            "created_at": old["created_at"] if old else utcnow(),
+        }
+
+    async def list_user_keys(self, user_id: str) -> list[dict]:
+        rows = [dict(v) for (uid, _), v in self._user_keys.items() if uid == user_id]
+        return sorted(rows, key=lambda r: r["created_at"])
+
+    async def delete_user_key(self, user_id: str, provider: str) -> bool:
+        return self._user_keys.pop((user_id, provider), None) is not None
+
 
 # ─── Postgres ───────────────────────────────────────────────────────────────
 
@@ -546,6 +593,18 @@ _SCHEMA = [
         tokens        BIGINT NOT NULL DEFAULT 0,
         upload_bytes  BIGINT NOT NULL DEFAULT 0,
         PRIMARY KEY (user_id, day)
+    )""",
+    # Users' own model API keys, encrypted (services/user_keys.py). No foreign key: without accounts the
+    # one local user ('local') has no users row but can still save keys. delete_user() removes them.
+    """
+    CREATE TABLE IF NOT EXISTS chatbot_user_keys (
+        user_id     TEXT NOT NULL,
+        provider    TEXT NOT NULL,
+        ciphertext  TEXT NOT NULL,
+        last4       TEXT NOT NULL DEFAULT '',
+        model       TEXT NOT NULL DEFAULT '',
+        created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        PRIMARY KEY (user_id, provider)
     )""",
 ]
 
@@ -904,6 +963,30 @@ class PostgresStore(ChatStore):
             "RETURNING messages, tokens, upload_bytes",
             (user_id, day, int(messages), int(tokens), int(upload_bytes)))
         return _usage_row(**rows[0])
+
+    async def delete_usage(self, user_id: str) -> int:
+        return len(await self._fetch("DELETE FROM chatbot_usage WHERE user_id = %s RETURNING day", (user_id,)))
+
+    async def delete_user(self, user_id: str) -> bool:
+        await self._fetch("DELETE FROM chatbot_user_keys WHERE user_id = %s", (user_id,))
+        # Sessions and one-time tokens go with the user row (ON DELETE CASCADE).
+        return bool(await self._fetch("DELETE FROM chatbot_users WHERE id = %s RETURNING id", (user_id,)))
+
+    async def set_user_key(self, user_id: str, provider: str, ciphertext: str, last4: str, model: str) -> None:
+        await self._fetch(
+            "INSERT INTO chatbot_user_keys (user_id, provider, ciphertext, last4, model) VALUES (%s, %s, %s, %s, %s) "
+            "ON CONFLICT (user_id, provider) DO UPDATE SET ciphertext = EXCLUDED.ciphertext, "
+            "last4 = EXCLUDED.last4, model = EXCLUDED.model",
+            (user_id, provider, ciphertext, last4, model))
+
+    async def list_user_keys(self, user_id: str) -> list[dict]:
+        return await self._fetch(
+            "SELECT provider, ciphertext, last4, model, created_at FROM chatbot_user_keys WHERE user_id = %s "
+            "ORDER BY created_at", (user_id,))
+
+    async def delete_user_key(self, user_id: str, provider: str) -> bool:
+        return bool(await self._fetch(
+            "DELETE FROM chatbot_user_keys WHERE user_id = %s AND provider = %s RETURNING provider", (user_id, provider)))
 
 
 # ─── singleton ──────────────────────────────────────────────────────────────

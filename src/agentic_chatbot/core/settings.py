@@ -162,6 +162,7 @@ class Settings(BaseSettings):
     auth_session_days: int = 30              # a session ends after this many days without use
     auth_rate_limit_per_minute: int = 10     # sign-in, sign-up and reset attempts per IP
     public_url: str = ""                     # base URL in emailed links; empty: taken from the request
+    contact_email: str = ""                  # shown on the Privacy, Terms and account-deletion pages
     # Email for verification and password-reset links. Without SMTP_HOST they're written to the log (development).
     smtp_host: str = ""
     smtp_port: int = 587
@@ -169,6 +170,24 @@ class Settings(BaseSettings):
     smtp_password: str = ""
     smtp_starttls: bool = True
     email_from: str = ""
+    email_from_name: str = ""                # sender name shown in inboxes; empty: APP_NAME
+    # Brevo's HTTP API (port 443), for hosts that block SMTP ports, like Render's free tier. Takes
+    # priority over SMTP when set. EMAIL_FROM must be a sender verified in Brevo (a single address is enough).
+    brevo_api_key: str = ""
+
+    # Model fallback (components/resilient_llm.py). Providers tried, in order, after the chosen model
+    # fails or is rate limited, e.g. "groq,gemini". Empty: no fallback, the chosen model only.
+    llm_fallback: str = ""
+    # Shared daily budget of model calls per provider for the server's own keys ("provider=calls",
+    # comma separated; 0 or missing = no budget). Matches the providers' free tiers so a provider is
+    # skipped before it starts answering 429. Users' own keys never count against it.
+    llm_daily_limits: str = "openrouter=1000,groq=1000,gemini=200"
+    llm_first_token_timeout_seconds: float = 30.0  # streaming: give up on a provider that sends nothing
+    llm_fallback_rounds: int = 2                    # passes over the chain, with backoff, before "busy"
+
+    # Users' own API keys (services/user_keys.py), encrypted at rest with this secret. Any long random
+    # string. Unset: generated into workspace/ in development; in production the feature is off.
+    user_keys_secret: str = ""
 
     # Per-user limits (services/quotas.py), only while accounts are on. 0 = no limit.
     # Days are UTC. The admin and API-key callers are exempt unless QUOTA_EXEMPT_ADMIN=false.

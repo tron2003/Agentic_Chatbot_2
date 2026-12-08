@@ -5,11 +5,12 @@
  */
 import { lazy, Suspense, useCallback, useEffect, useState, type ReactNode } from 'react';
 import { ApiError, AUTH_REQUIRED_EVENT } from '@/lib/api';
-import { AuthContext, authApi, pathFor, viewFromPath, type PublicView, type User } from '@/lib/auth';
+import { AuthContext, authApi, legalViewFromPath, pathFor, viewFromPath, type PublicView, type User } from '@/lib/auth';
 
 // Signed-in users (and servers without accounts) never see these, so they load only when needed.
 const AuthPage = lazy(() => import('@/components/AuthPage').then((m) => ({ default: m.AuthPage })));
 const Landing = lazy(() => import('@/components/Landing').then((m) => ({ default: m.Landing })));
+const LegalPage = lazy(() => import('@/components/LegalPage').then((m) => ({ default: m.LegalPage })));
 
 type Gate =
   | { kind: 'loading' }
@@ -17,6 +18,19 @@ type Gate =
   | { kind: 'public'; view: PublicView; notice?: string };
 
 export function AuthGate({ children }: { children: ReactNode }) {
+  // /privacy, /terms and /delete-account open for everyone, without asking who you are.
+  const legal = legalViewFromPath();
+  if (legal) {
+    return (
+      <Suspense fallback={<div className="h-full" aria-busy="true" />}>
+        <LegalPage view={legal} />
+      </Suspense>
+    );
+  }
+  return <Gated>{children}</Gated>;
+}
+
+function Gated({ children }: { children: ReactNode }) {
   const [gate, setGate] = useState<Gate>({ kind: 'loading' });
 
   const go = useCallback((view: PublicView, notice?: string) => {

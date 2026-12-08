@@ -95,8 +95,11 @@ def applies(principal: Principal | None = None) -> bool:
 
 # ── chat ─────────────────────────────────────────────────────────────────────
 
-async def check_chat(principal: Principal | None = None, *, new_message: bool = True) -> None:
-    """Raise QuotaExceeded when the user can't start another turn today."""
+async def check_chat(principal: Principal | None = None, *, new_message: bool = True, own_key: bool = False) -> None:
+    """Raise QuotaExceeded when the user can't start another turn today.
+
+    ``own_key``: the turn runs on the user's own API keys, so they pay for the tokens and the token limit
+    doesn't apply. The message limit still does (it also protects the server)."""
     principal = principal or current_principal()
     if not applies(principal):
         return
@@ -105,7 +108,7 @@ async def check_chat(principal: Principal | None = None, *, new_message: bool = 
     if new_message and lim.messages_per_day and used["messages"] >= lim.messages_per_day:
         raise QuotaExceeded("messages", f"You've sent today's {lim.messages_per_day} messages. {_resets_in()}",
                             seconds_to_reset())
-    if lim.tokens_per_day and used["tokens"] >= lim.tokens_per_day:
+    if lim.tokens_per_day and not own_key and used["tokens"] >= lim.tokens_per_day:
         raise QuotaExceeded("tokens", f"You've used today's {lim.tokens_per_day:,} tokens. {_resets_in()}",
                             seconds_to_reset())
 

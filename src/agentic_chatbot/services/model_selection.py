@@ -23,7 +23,7 @@ from agentic_chatbot.core.settings import PROJECT_ROOT
 
 logger = logging.getLogger(__name__)
 
-PROVIDERS = ("openrouter", "ollama", "claude", "openai", "local", "demo")
+PROVIDERS = ("openrouter", "groq", "gemini", "ollama", "claude", "openai", "local", "demo")
 
 _lock = threading.Lock()
 _cache: tuple[str, int, dict[str, Any] | None] | None = None  # (path, mtime_ns, data)

@@ -3,7 +3,7 @@
 # in .env (see .env.example). ${VAR:-default} supplies a fallback.
 
 llm:
-  # claude | openai | openrouter | ollama | local | demo
+  # claude | openai | openrouter | groq | gemini | ollama | local | demo
   # "demo" needs no API key: a scripted model for trying the UI offline.
   active_provider: ${LLM_PROVIDER:-claude}
 
@@ -27,6 +27,22 @@ llm:
     model_name: ${OPENROUTER_MODEL:-openai/gpt-oss-20b:free}
     base_url: https://openrouter.ai/api/v1
     api_key: ${OPENROUTER_API_KEY}
+    temperature: 0.3
+
+  # Free tiers used as fallbacks (LLM_FALLBACK=groq,gemini in .env), or as the main provider.
+  # Both speak the OpenAI API; see components/resilient_llm.py for how the chain picks one.
+  groq:
+    model_name: ${GROQ_MODEL:-llama-3.3-70b-versatile}
+    router_model_name: ${GROQ_ROUTER_MODEL:-llama-3.1-8b-instant}
+    base_url: https://api.groq.com/openai/v1
+    api_key: ${GROQ_API_KEY}
+    temperature: 0.3
+
+  gemini:
+    model_name: ${GEMINI_MODEL:-gemini-2.5-flash}
+    router_model_name: ${GEMINI_ROUTER_MODEL:-gemini-2.5-flash-lite}
+    base_url: https://generativelanguage.googleapis.com/v1beta/openai/
+    api_key: ${GEMINI_API_KEY}
     temperature: 0.3
 
   # Ollama (was "local2" in the previous config; that name still works)

@@ -80,6 +80,28 @@ class LLMConfigError(LLMException):
     public_message = "The language model is not configured."
 
 
+class ModelsBusyError(LLMException):
+    """Every model in the fallback chain is rate limited, failing or out of today's budget."""
+
+    error_code = "MODELS_BUSY"
+    status_code = 503
+    public_message = ("All AI models are busy right now (free daily limits reached or providers down). "
+                      "Try again in a few minutes, or add your own API key in Settings → Model.")
+
+    def __init__(self, error_message: str, retry_after: int = 60, public_message: str | None = None):
+        super().__init__(error_message, public_message=public_message)
+        self.retry_after = retry_after
+
+
+class ModelStreamInterrupted(LLMException):
+    """The provider failed after part of the answer was streamed, so switching models would repeat text."""
+
+    error_code = "MODEL_INTERRUPTED"
+    status_code = 502
+    public_message = ("The model stopped in the middle of the answer. What it wrote so far is kept; "
+                      "press Regenerate to try again.")
+
+
 class VectorStoreException(CustomException):
     error_code = "VECTOR_STORE_ERROR"
     status_code = 503

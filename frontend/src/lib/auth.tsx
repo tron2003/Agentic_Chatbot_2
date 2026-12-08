@@ -21,7 +21,17 @@ export interface AuthConfig {
   app_name: string;
   min_password: number;
   /** "log": the server has no email set up, so links go to its terminal instead of an inbox. */
-  email_delivery?: 'smtp' | 'log';
+  email_delivery?: 'brevo' | 'smtp' | 'log';
+  /** Shown on the Privacy, Terms and account-deletion pages (CONTACT_EMAIL). */
+  contact_email?: string | null;
+}
+
+/** Public pages anyone can open, signed in or not (the store listing links to /delete-account). */
+export type LegalView = 'privacy' | 'terms' | 'delete-account';
+
+export function legalViewFromPath(pathname = window.location.pathname): LegalView | null {
+  const page = pathname.replace(/\/+$/, '').slice(1);
+  return page === 'privacy' || page === 'terms' || page === 'delete-account' ? page : null;
 }
 
 const json = (body: unknown): RequestInit => ({ method: 'POST', body: JSON.stringify(body) });

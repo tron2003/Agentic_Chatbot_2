@@ -38,7 +38,7 @@ from agentic_chatbot.exception.exception import CustomException
 from agentic_chatbot.integrations.webhooks import emit_event
 from agentic_chatbot.pipelines.chatbot_pipeline import ChatbotPipeline
 from agentic_chatbot.prompts.summary_prompt import TITLE_PROMPT
-from agentic_chatbot.services import quotas
+from agentic_chatbot.services import quotas, user_keys
 from agentic_chatbot.services.identity_guard import ROUTERS
 from agentic_chatbot.services.store import ChatStore
 from agentic_chatbot.utils.message_builder import message_text, strip_think
@@ -148,7 +148,7 @@ class ChatTurn:
                  message: str | None, model_message: str | None, user_message_id: str | None,
                  checkpoint_id: str | None = None, source: str = "web", mode: str = "auto",
                  user_id: str | None = None, resume: dict[str, str] | None = None, prior: dict | None = None,
-                 project_id: str | None = None):
+                 project_id: str | None = None, own_keys: tuple[user_keys.UserKey, ...] = ()):
         self.pipeline = pipeline
         self.store = store
         self.conversation_id = conversation_id
@@ -167,6 +167,8 @@ class ChatTurn:
         self.assistant_id = prior["id"] if prior else f"msg_{uuid.uuid4().hex[:20]}"
         # Who pays for this turn's tokens: captured now, since the stream may finish in another task.
         self.owner_id = current_user_id()
+        # The user's own API keys, if any: set again when the stream starts, since it may run in another task.
+        self.own_keys = own_keys
         self.usage = quotas.UsageCounter()
         self._usage_recorded = False
 
@@ -204,6 +206,7 @@ class ChatTurn:
         }
 
     async def events(self) -> AsyncIterator[dict[str, Any]]:
+        user_keys.set_user_keys(self.own_keys)  # before the pipeline and title tasks copy this context
         started = time.perf_counter()
         acc = _Accumulator.from_message(self.prior) if self.prior else _Accumulator()
         queue: asyncio.Queue = asyncio.Queue()
@@ -322,9 +325,16 @@ class TurnError(Exception):
         self.headers = headers
 
 
-async def _check_quota(new_message: bool = True) -> None:
+async def _own_keys() -> tuple[user_keys.UserKey, ...]:
+    """The caller's own API keys, decrypted for this turn only, and set for the model factory."""
+    keys = await user_keys.load_keys(current_user_id())
+    user_keys.set_user_keys(keys)
+    return keys
+
+
+async def _check_quota(new_message: bool = True, own_key: bool = False) -> None:
     try:
-        await quotas.check_chat(new_message=new_message)
+        await quotas.check_chat(new_message=new_message, own_key=own_key)
     except quotas.QuotaExceeded as exc:
         raise TurnError(429, exc.message, {"Retry-After": str(exc.retry_after)}) from None
 
@@ -337,6 +347,7 @@ async def prepare_turn(pipeline: ChatbotPipeline, store: ChatStore, *, conversat
     """Create/continue a conversation, store the user message and return a ready ChatTurn."""
     conversation_id = conversation_id or f"c_{uuid.uuid4().hex[:20]}"
     existing = await store.get_conversation(conversation_id)
+    keys = await _own_keys()
 
     if regenerate:
         if not existing:
@@ -344,16 +355,16 @@ async def prepare_turn(pipeline: ChatbotPipeline, store: ChatStore, *, conversat
         checkpoint_id = await pipeline.regenerate_checkpoint(conversation_id)
         if not checkpoint_id:
             raise TurnError(409, "There is no answer to regenerate in this conversation.")
-        await _check_quota()
+        await _check_quota(own_key=bool(keys))
         await store.delete_last_assistant(conversation_id)
         await quotas.record_message(current_user_id())
         return ChatTurn(pipeline, store, conversation_id=conversation_id, is_new=False, message=None,
                         model_message=None, user_message_id=None, checkpoint_id=checkpoint_id, source=source,
-                        user_id=user_id, project_id=existing.get("project_id"))
+                        user_id=user_id, project_id=existing.get("project_id"), own_keys=keys)
 
     if not message:
         raise TurnError(422, "Message cannot be empty")
-    await _check_quota()
+    await _check_quota(own_key=bool(keys))
     if not existing:
         if project_id and not await store.get_project(project_id):
             raise TurnError(404, "That project doesn't exist anymore.")
@@ -376,7 +387,7 @@ async def prepare_turn(pipeline: ChatbotPipeline, store: ChatStore, *, conversat
     await quotas.record_message(current_user_id())
     return ChatTurn(pipeline, store, conversation_id=conversation_id, is_new=not existing,
                     message=message, model_message=model_message, user_message_id=user_message_id, source=source,
-                    mode=mode, user_id=user_id, project_id=project_id)
+                    mode=mode, user_id=user_id, project_id=project_id, own_keys=keys)
 
 
 DROPPED_NOTE = "_Not run: a new message was sent before this action was approved._"
@@ -419,9 +430,11 @@ async def prepare_resume(pipeline: ChatbotPipeline, store: ChatStore, *, convers
     msg = await _paused_message(store, conversation_id, message_id)
     if not waiting or not msg:
         raise TurnError(409, "Nothing in this conversation is waiting for approval. It may have been answered already.")
-    await _check_quota(new_message=False)  # finishing a paused answer isn't a new message, but uses tokens
+    keys = await _own_keys()
+    # Finishing a paused answer isn't a new message, but uses tokens.
+    await _check_quota(new_message=False, own_key=bool(keys))
     ids = {a["id"] for a in waiting}
     clean = {i: ("approve" if str(decisions.get(i, "")).lower() == "approve" else "decline") for i in ids}
     return ChatTurn(pipeline, store, conversation_id=conversation_id, is_new=False, message=None,
                     model_message=None, user_message_id=None, source="web", user_id=user_id,
-                    resume=clean, prior=msg, project_id=conv.get("project_id"))
+                    resume=clean, prior=msg, project_id=conv.get("project_id"), own_keys=keys)

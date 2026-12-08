@@ -16,6 +16,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from agentic_chatbot.api.middleware import RequestContextMiddleware
+from agentic_chatbot.api.routes import account as account_routes
 from agentic_chatbot.api.routes import auth as auth_routes
 from agentic_chatbot.api.routes import chat, connections, documents, history, models, projects, system
 from agentic_chatbot.api.routes import memory as memory_routes
@@ -212,6 +213,7 @@ def create_app() -> FastAPI:
 
     app.include_router(system.router)
     app.include_router(auth_routes.router)
+    app.include_router(account_routes.router)
     app.include_router(chat.router)
     app.include_router(history.router)
     app.include_router(documents.router)

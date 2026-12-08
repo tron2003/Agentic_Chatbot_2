@@ -23,13 +23,15 @@ logger = logging.getLogger(__name__)
 
 LABELS = {
     "openrouter": "OpenRouter",
+    "groq": "Groq",
+    "gemini": "Google Gemini",
     "ollama": "Ollama (this computer)",
     "claude": "Anthropic Claude",
     "openai": "OpenAI",
     "local": "OpenAI-compatible server",
     "demo": "Demo (no model)",
 }
-ORDER = ["openrouter", "ollama", "claude", "openai", "local", "demo"]
+ORDER = ["openrouter", "groq", "gemini", "ollama", "claude", "openai", "local", "demo"]
 TIMEOUT = httpx.Timeout(6.0, connect=3.0)
 CACHE_SECONDS = 300
 
@@ -86,6 +88,20 @@ async def _local(block: dict[str, Any]) -> list[Model]:
     return await _openai_compatible(str(block.get("base_url") or "http://localhost:8000/v1"), block.get("api_key"))
 
 
+async def _groq(block: dict[str, Any]) -> list[Model]:
+    models = await _openai_compatible(str(block.get("base_url") or "https://api.groq.com/openai/v1"), block.get("api_key"))
+    chat = [m for m in models if not any(s in m["id"] for s in ("whisper", "tts", "guard"))]  # speech and safety models
+    return sorted(chat, key=lambda m: m["id"])
+
+
+async def _gemini(block: dict[str, Any]) -> list[Model]:
+    base = str(block.get("base_url") or "https://generativelanguage.googleapis.com/v1beta/openai/")
+    models = await _openai_compatible(base, block.get("api_key"))
+    chat = [{"id": m["id"].removeprefix("models/"), "label": m["id"].removeprefix("models/")}
+            for m in models if "gemini" in m["id"] and "embedding" not in m["id"]]
+    return sorted(chat, key=lambda m: m["id"])
+
+
 async def _claude(block: dict[str, Any]) -> list[Model]:
     headers = {"x-api-key": str(block.get("api_key")), "anthropic-version": "2023-06-01"}
     async with httpx.AsyncClient(timeout=TIMEOUT) as client:
@@ -100,6 +116,8 @@ async def _demo(block: dict[str, Any]) -> list[Model]:
 
 FETCHERS: dict[str, Callable[[dict[str, Any]], Awaitable[list[Model]]]] = {
     "openrouter": _openrouter,
+    "groq": _groq,
+    "gemini": _gemini,
     "ollama": _ollama,
     "claude": _claude,
     "openai": _openai,

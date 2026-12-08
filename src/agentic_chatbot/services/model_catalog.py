@@ -90,7 +90,8 @@ async def _local(block: dict[str, Any]) -> list[Model]:
 
 async def _groq(block: dict[str, Any]) -> list[Model]:
     models = await _openai_compatible(str(block.get("base_url") or "https://api.groq.com/openai/v1"), block.get("api_key"))
-    chat = [m for m in models if not any(s in m["id"] for s in ("whisper", "tts", "guard"))]  # speech and safety models
+    # Speech, voice and safety-classifier models can't chat.
+    chat = [m for m in models if not any(s in m["id"] for s in ("whisper", "tts", "guard", "orpheus", "allam"))]
     return sorted(chat, key=lambda m: m["id"])
 
 

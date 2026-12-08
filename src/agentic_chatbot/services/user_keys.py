@@ -44,12 +44,28 @@ logger = logging.getLogger(__name__)
 PROVIDERS: dict[str, dict[str, str]] = {
     "openrouter": {"label": "OpenRouter", "default_model": "openai/gpt-oss-20b:free",
                    "keys_url": "https://openrouter.ai/settings/keys"},
-    "groq": {"label": "Groq", "default_model": "llama-3.3-70b-versatile",
+    "groq": {"label": "Groq", "default_model": "openai/gpt-oss-120b",
              "keys_url": "https://console.groq.com/keys"},
     "gemini": {"label": "Google Gemini", "default_model": "gemini-2.5-flash",
                "keys_url": "https://aistudio.google.com/apikey"},
 }
 MIN_KEY, MAX_KEY = 16, 300
+
+# Checking a key before saving it: the provider's model list (OpenAI-compatible /models). Providers retire
+# models (Groq dropped the Llama 3.3 models), so the model is checked against what this key can use today.
+MODELS_URL = {
+    "openrouter": "https://openrouter.ai/api/v1/models",
+    "groq": "https://api.groq.com/openai/v1/models",
+    "gemini": "https://generativelanguage.googleapis.com/v1beta/openai/models",
+}
+KEY_CHECK_URL = {"openrouter": "https://openrouter.ai/api/v1/key"}  # OpenRouter lists models without a key
+# Picked in this order when no model is given (the first one the key can use).
+PREFERRED = {
+    "openrouter": ["openai/gpt-oss-20b:free", "openai/gpt-oss-120b:free", "qwen/qwen3-coder:free"],
+    "groq": ["openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3.8-27b"],
+    "gemini": ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"],
+}
+NOT_CHAT = ("whisper", "tts", "guard", "orpheus", "embedding", "embed", "imagen", "veo", "aqa", "allam")
 
 
 class UserKeyError(ValueError):
@@ -188,14 +204,69 @@ def clean_key(api_key: str) -> str:
     return key
 
 
+async def available_models(provider: str, api_key: str) -> list[str]:
+    """Chat models this key can use, from the provider. Raises UserKeyError when the key is rejected or the
+    provider can't be reached (the message is user-safe and never contains the key)."""
+    import httpx
+
+    label = PROVIDERS[provider]["label"]
+    headers = {"Authorization": f"Bearer {api_key}"}
+    try:
+        async with httpx.AsyncClient(timeout=15) as client:
+            if provider in KEY_CHECK_URL:
+                check = await client.get(KEY_CHECK_URL[provider], headers=headers)
+                if check.status_code in (401, 403):
+                    raise UserKeyError(f"{label} rejected this key. Check that you copied all of it.")
+            res = await client.get(MODELS_URL[provider], headers=headers)
+    except httpx.HTTPError as exc:
+        raise UserKeyError(f"Couldn't reach {label} to check the key ({type(exc).__name__}). Try again.") from exc
+    if res.status_code in (400, 401, 403):
+        raise UserKeyError(f"{label} rejected this key. Check that you copied all of it.")
+    if res.status_code >= 300:
+        raise UserKeyError(f"{label} couldn't check the key right now ({res.status_code}). Try again in a minute.")
+    ids = [str(m.get("id", "")).removeprefix("models/") for m in res.json().get("data", [])]
+    return [i for i in ids if i and not any(word in i.lower() for word in NOT_CHAT)]
+
+
+def choose_model(provider: str, wanted: str, models: list[str]) -> str:
+    """The model to save: the one asked for if this key has it, else the first preferred one it has."""
+    label = PROVIDERS[provider]["label"]
+    if wanted:
+        if wanted in models:
+            return wanted
+        hints = [m for m in PREFERRED[provider] if m in models] or models[:5]
+        raise UserKeyError(f'{label} has no model "{wanted}" for this key. Try: {", ".join(hints[:5])}.')
+    for m in PREFERRED[provider]:
+        if m in models:
+            return m
+    free = [m for m in models if m.endswith(":free")]
+    if free or models:
+        return (free or models)[0]
+    raise UserKeyError(f"{label} lists no chat models for this key.")
+
+
+async def _saved_key(user_id: str, provider: str) -> str | None:
+    for row in await get_store().list_user_keys(user_id):
+        if row["provider"] == provider:
+            return decrypt(row["ciphertext"])
+    return None
+
+
 async def save_key(user_id: str, provider: str, api_key: str, model: str = "") -> dict[str, Any]:
+    """Check the key with the provider, pick a model it can use, then save it encrypted.
+    An empty ``api_key`` keeps the saved key and only changes the model."""
     if provider not in PROVIDERS:
         raise UserKeyError(f"Unknown provider. Use one of: {', '.join(PROVIDERS)}.")
     ok, why = available()
     if not ok:
         raise UserKeyError(why)
+    if not (api_key or "").strip():
+        saved = await _saved_key(user_id, provider)
+        if not saved:
+            raise UserKeyError("Paste the API key.")
+        api_key = saved
     key = clean_key(api_key)
-    model = (model or "").strip()[:200] or PROVIDERS[provider]["default_model"]
+    model = choose_model(provider, (model or "").strip()[:200], await available_models(provider, key))
     await get_store().set_user_key(user_id, provider, encrypt(key), key[-4:], model)
     logger.info("Saved an own API key", extra={"user_id": user_id, "provider": provider})
     return {"provider": provider, "label": PROVIDERS[provider]["label"], "last4": key[-4:], "model": model,

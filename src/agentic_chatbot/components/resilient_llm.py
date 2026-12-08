@@ -59,6 +59,12 @@ from agentic_chatbot.exception.exception import LLMConfigError, ModelsBusyError,
 
 logger = logging.getLogger(__name__)
 
+# The provider's client is called with no callbacks of its own. Inside a LangGraph node the run config lives
+# in a context variable, and without this the client inherits the turn's callbacks: every token then reached
+# the UI twice (once from the client, once from this model) and every call was counted twice for quotas.
+# This model reports the call once, as one model run.
+_QUIET: dict[str, Any] = {"callbacks": []}
+
 TRANSIENT = {"rate_limit", "timeout", "unavailable"}         # worth another round after a pause
 PROVIDER_PROBLEMS = TRANSIENT | {"auth", "missing_model"}    # the provider, not the request: say "busy"
 
@@ -150,6 +156,10 @@ class CircuitBreakers:
                 b.open_until = now + b.cooldown
                 b.failures = 0
         # bad_request: the request, not the provider, was the problem; no penalty.
+
+    def last_kind(self, key: str) -> str:
+        b = self._state.get(key)
+        return b.last_kind if b else ""
 
     def snapshot(self) -> dict[str, dict[str, Any]]:
         return {k: {"open_for_s": round(self.wait_seconds(k)), "last": b.last_kind}
@@ -249,7 +259,9 @@ class Candidate:
 
     @property
     def key(self) -> str:
-        return self.breaker_key or self.provider
+        # Per provider *and model*: a retired model ("model not found") mustn't block the provider's other
+        # models, and picking another model in the settings works at once instead of after the cooldown.
+        return self.breaker_key or f"{self.provider}:{self.model}"
 
     @property
     def name(self) -> str:
@@ -266,6 +278,7 @@ class _Outcome:
         self.provider_problem = False  # any round: a provider (not the request) failed
         self.budget_out = False
         self.last: BaseException | None = None
+        self.reasons: list[tuple[Candidate, str]] = []  # why each provider couldn't answer, for the message
 
     def summary(self) -> str:
         return f"tried {self.tried or 'none'}, skipped {self.skipped or 'none'}"
@@ -297,7 +310,10 @@ class FallbackChatModel(BaseChatModel):
     # ── choosing ──
     async def _usable(self, c: Candidate, out: _Outcome) -> bool:
         if breakers.wait_seconds(c.key) > 0:
-            out.skipped.append(f"{c.provider} (cooling down)")
+            kind = breakers.last_kind(c.key)
+            out.skipped.append(f"{c.provider} (cooling down after {kind or 'errors'})")
+            out.reasons.append((c, kind))
+            out.provider_problem = True
             return False
         if c.shared and not await budget.allow(c.provider):
             out.skipped.append(f"{c.provider} (daily budget used)")
@@ -311,6 +327,7 @@ class FallbackChatModel(BaseChatModel):
         out.last = exc
         out.transient = out.transient or kind in TRANSIENT
         out.provider_problem = out.provider_problem or kind in PROVIDER_PROBLEMS
+        out.reasons.append((c, kind))
         logger.warning("Model call failed on %s (%s): %s", c.name, kind, str(exc)[:200])
 
     def _give_up(self, out: _Outcome) -> BaseException:
@@ -324,8 +341,7 @@ class FallbackChatModel(BaseChatModel):
             message = ("Today's free model allowance on this server is used up. It resets at midnight UTC. "
                        "Add your own API key in Settings → Model to keep chatting now.")
         elif self.own_keys:
-            message = ("Your API keys couldn't answer right now (rate limited, rejected or the provider is down). "
-                       "Check them in Settings → Model, or try again in a few minutes.")
+            message = _own_key_message(out.reasons, retry)
         else:
             message = None  # ModelsBusyError's default text
         return ModelsBusyError(f"All models failed: {out.summary()}", retry_after=max(1, retry),
@@ -354,7 +370,7 @@ class FallbackChatModel(BaseChatModel):
                 if c.shared:
                     await budget.record(c.provider)
                 try:
-                    message = await asyncio.wait_for(c.runnable.ainvoke(messages, **call_kwargs), timeout)
+                    message = await asyncio.wait_for(c.runnable.ainvoke(messages, _QUIET, **call_kwargs), timeout)
                 except asyncio.CancelledError:
                     raise
                 except LLMConfigError:
@@ -379,7 +395,7 @@ class FallbackChatModel(BaseChatModel):
                 out.tried.append(c.provider)
                 if c.shared:
                     await budget.record(c.provider)
-                stream = c.runnable.astream(messages, **call_kwargs)
+                stream = c.runnable.astream(messages, _QUIET, **call_kwargs)
                 sent = False
                 try:
                     try:
@@ -418,7 +434,7 @@ class FallbackChatModel(BaseChatModel):
                 continue
             out.tried.append(c.provider)
             try:
-                message = c.runnable.invoke(messages, **call_kwargs)
+                message = c.runnable.invoke(messages, _QUIET, **call_kwargs)
             except LLMConfigError:
                 raise
             except Exception as exc:  # noqa: BLE001
@@ -432,6 +448,29 @@ class FallbackChatModel(BaseChatModel):
         """Synchronous streaming: one chunk with the whole answer (text only; tool calls use ainvoke)."""
         msg = self._generate(*args, **kwargs).generations[0].message
         yield ChatGenerationChunk(message=AIMessageChunk(content=msg.content, response_metadata=msg.response_metadata))
+
+
+LABELS = {"openrouter": "OpenRouter", "groq": "Groq", "gemini": "Google Gemini"}
+
+
+def _own_key_message(reasons: list[tuple[Candidate, str]], retry: int) -> str:
+    """What went wrong with the user's own keys, in their words: one sentence per provider."""
+    lines = []
+    for c, kind in reasons:
+        name = LABELS.get(c.provider, c.provider)
+        if kind == "missing_model":
+            lines.append(f'{name} doesn\'t have the model "{c.model}" for your key. '
+                         f"Choose another model for {name} in Settings → Model.")
+        elif kind == "auth":
+            lines.append(f"{name} rejected your API key. Replace it in Settings → Model.")
+        elif kind == "rate_limit":
+            lines.append(f"{name} is rate limiting your key; it can be used again in about {max(1, retry)} s.")
+        elif kind in ("timeout", "unavailable"):
+            lines.append(f"{name} isn't answering right now. Try again in a minute.")
+        else:
+            lines.append(f"{name} couldn't answer with your key.")
+    unique = list(dict.fromkeys(lines))
+    return " ".join(unique) or "Your API keys couldn't answer right now. Check them in Settings → Model."
 
 
 async def _backoff(seconds: float) -> None:

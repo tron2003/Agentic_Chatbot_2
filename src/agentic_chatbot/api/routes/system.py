@@ -15,9 +15,11 @@ from agentic_chatbot.components.reranker import describe as describe_reranker
 from agentic_chatbot.core.healthcheck import run_checks
 from agentic_chatbot.core.healthcheck import summary as health_summary
 from agentic_chatbot.core.settings import get_settings
+from agentic_chatbot.core.tenancy import current_user_id
 from agentic_chatbot.integrations.registry import describe as describe_integrations
 from agentic_chatbot.integrations.registry import probe_agents
 from agentic_chatbot.mcp.mcp_manager import mcp_manager
+from agentic_chatbot.services import user_keys
 from agentic_chatbot.services.knowledge_base import get_knowledge_base
 from agentic_chatbot.services.long_term_memory import long_term_enabled, memory_backend
 from agentic_chatbot.services.query_rewriter import rewrite_enabled
@@ -71,7 +73,9 @@ async def health_services(deep: bool = False):
 async def meta(request: Request):
     """What this deployment can do; used by the UI. Contains no secrets."""
     settings = get_settings()
-    llm = describe_llm()
+    # A user with their own API keys is answered by those, so report that model, not the server's.
+    with user_keys.use_user_keys(await user_keys.load_keys(current_user_id())):
+        llm = describe_llm()
     kb = get_knowledge_base()
     return {
         "app_name": settings.app_name,

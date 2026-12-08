@@ -144,6 +144,9 @@ def identity_section(facts: IdentityFacts | None = None) -> str:
         "name, never say you are another assistant or model, and never say a company made you.\n"
         f"- If the user asks what you are, which model or LLM you use, or who made you: say you're {f.name} and "
         f"that {when_asked}. Don't guess at anything that isn't stated here.\n"
+        # Without this, some models (gpt-oss on Groq) answered "hi dude" in Finnish because of the name.
+        f"- Always reply in the language of the user's latest message. Your name {f.name} doesn't choose the "
+        "language: an English message gets an English answer.\n"
     )
 
 

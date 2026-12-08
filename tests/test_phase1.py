@@ -67,6 +67,10 @@ class Fake(BaseChatModel):
         return self.model_copy(update={"tools": list(tools)})
 
 
+GROQ_TODAY = ["openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3.8-27b"]
+REAL_AVAILABLE_MODELS = __import__("agentic_chatbot.services.user_keys", fromlist=["x"]).available_models
+
+
 def chain(*models: Fake, own: bool = False) -> FallbackChatModel:
     return FallbackChatModel(candidates=[Candidate(f"p{i + 1}", f"m{i + 1}", m, shared=not own)
                                          for i, m in enumerate(models)], own_keys=own)
@@ -83,6 +87,13 @@ def _clean_chain_state(monkeypatch):
         return None
 
     monkeypatch.setattr(resilient_llm, "_backoff", no_wait)  # skip the backoff between rounds
+
+    from agentic_chatbot.services import user_keys
+
+    async def listed(provider, api_key):  # what a free Groq key listed on 8 Dec; no network in tests
+        return list(GROQ_TODAY)
+
+    monkeypatch.setattr(user_keys, "available_models", listed)
     reset_caches()
     yield
     resilient_llm.breakers.reset()
@@ -149,7 +160,7 @@ def test_rate_limited_provider_hands_over_and_is_skipped_while_cooling():
     msg = asyncio.run(model.ainvoke("hi"))
     assert msg.content == "from two"
     assert msg.response_metadata["served_by"] == "p2:m2" and msg.response_metadata["fallback_from"] == ["p1"]
-    assert resilient_llm.breakers.wait_seconds("p1") > 25
+    assert resilient_llm.breakers.wait_seconds("p1:m1") > 25
 
     asyncio.run(model.ainvoke("again"))
     assert first.calls == 1, "a cooling provider isn't asked again"
@@ -160,7 +171,7 @@ def test_request_errors_are_reported_as_they_are_not_as_busy():
     model = chain(Fake(errors=[HTTPErr(400, "context too long")]), Fake(errors=[HTTPErr(400, "context too long")]))
     with pytest.raises(HTTPErr):
         asyncio.run(model.ainvoke("a very long chat"))
-    assert resilient_llm.breakers.wait_seconds("p1") == 0, "the request was the problem, not the provider"
+    assert resilient_llm.breakers.wait_seconds("p1:m1") == 0, "the request was the problem, not the provider"
 
 
 def test_everything_busy_says_when_to_try_again():
@@ -174,7 +185,7 @@ def test_everything_busy_says_when_to_try_again():
 def test_own_keys_get_their_own_busy_message():
     with pytest.raises(ModelsBusyError) as err:
         asyncio.run(chain(Fake(errors=[HTTPErr(401)]), own=True).ainvoke("hi"))
-    assert "Your API keys" in err.value.public_message
+    assert "rejected your API key" in err.value.public_message, "the real reason, not a vague 'busy'"
 
 
 def test_temporary_failures_are_retried_with_backoff(monkeypatch):
@@ -290,7 +301,7 @@ def test_own_keys_are_encrypted_and_never_sent_back(client):
 
     res = client.put("/api/account/keys/groq", json={"api_key": GROQ_KEY})
     assert res.status_code == 200, res.text
-    assert res.json()["last4"] == "9z8y" and res.json()["model"] == "llama-3.3-70b-versatile"
+    assert res.json()["last4"] == "9z8y" and res.json()["model"] == "openai/gpt-oss-120b"
 
     rows = asyncio.run(get_store().list_user_keys("local"))
     assert len(rows) == 1 and GROQ_KEY not in rows[0]["ciphertext"], "only ciphertext is stored"
@@ -309,7 +320,7 @@ def test_own_keys_replace_the_shared_model_for_that_request_only():
     from agentic_chatbot.components.llm_loader import describe_llm, get_llm
     from agentic_chatbot.services.user_keys import UserKey, use_user_keys
 
-    with use_user_keys((UserKey("groq", GROQ_KEY, "llama-3.3-70b-versatile"),)):
+    with use_user_keys((UserKey("groq", GROQ_KEY, "openai/gpt-oss-120b"),)):
         llm = get_llm()
         assert isinstance(llm, FallbackChatModel) and llm.own_keys
         cand = llm.candidates[0]
@@ -499,3 +510,148 @@ def test_brevo_is_used_over_https_before_smtp_and_never_raises(client, monkeypat
     _FakeHttp.status = 401
     asyncio.run(email_sender.send_email("you@example.com", "Confirm", "Click the link"))  # logged, not raised
     assert any("Brevo answered 401" in r.getMessage() for r in caplog.records)
+
+
+# ── the 8 Dec bug: a saved Groq key whose default model Groq had retired ──────
+
+RETIRED = "llama-3.3-70b-versatile"
+
+
+def test_retired_model_says_exactly_what_is_wrong():
+    """It used to say "rate limited, rejected or down"; Groq had answered 404 model_not_found."""
+    groq = Fake(errors=[HTTPErr(404, f"The model `{RETIRED}` does not exist or you do not have access to it.")])
+    model = FallbackChatModel(candidates=[Candidate("groq", RETIRED, groq, breaker_key=f"own:k:groq:{RETIRED}",
+                                                    shared=False)], own_keys=True)
+    with pytest.raises(ModelsBusyError) as err:
+        asyncio.run(model.ainvoke("hi dude"))
+    assert f'Groq doesn\'t have the model "{RETIRED}"' in err.value.public_message
+    assert "Settings → Model" in err.value.public_message
+    with pytest.raises(ModelsBusyError) as again:  # while cooling down: the same reason, not a vague one
+        asyncio.run(model.ainvoke("hi again"))
+    assert "doesn't have the model" in again.value.public_message
+
+
+def test_a_missing_model_blocks_only_that_model():
+    retired, working = Fake(errors=[HTTPErr(404, "model not found")]), Fake(reply="hello")
+    with pytest.raises(ModelsBusyError):
+        asyncio.run(FallbackChatModel(candidates=[Candidate("groq", RETIRED, retired)]).ainvoke("hi"))
+    msg = asyncio.run(FallbackChatModel(candidates=[Candidate("groq", "openai/gpt-oss-120b", working)]).ainvoke("hi"))
+    assert msg.content == "hello", "picking another model works at once, without waiting out the cooldown"
+
+
+def test_saving_checks_the_model_against_what_the_key_can_use(client):
+    res = client.put("/api/account/keys/groq", json={"api_key": GROQ_KEY, "model": RETIRED})
+    assert res.status_code == 400
+    assert RETIRED in res.json()["error"]["message"] and "openai/gpt-oss-120b" in res.json()["error"]["message"]
+    picked = client.put("/api/account/keys/groq", json={"api_key": GROQ_KEY})
+    assert picked.json()["model"] == "openai/gpt-oss-120b", "an empty model picks one the key can use"
+
+
+def test_model_can_change_without_pasting_the_key_again(client):
+    client.put("/api/account/keys/groq", json={"api_key": GROQ_KEY})
+    res = client.put("/api/account/keys/groq", json={"api_key": "", "model": "qwen/qwen3.8-27b"})
+    assert res.status_code == 200 and res.json() == {**res.json(), "model": "qwen/qwen3.8-27b", "last4": "9z8y"}
+    assert client.get("/api/account/keys/groq/models").json()["models"][0] == "openai/gpt-oss-120b"
+    assert client.put("/api/account/keys/gemini", json={"api_key": ""}).status_code == 400, "nothing saved to keep"
+
+
+def test_settings_show_the_model_your_own_key_uses(client):
+    assert client.get("/api/meta").json()["model"]["provider"] == "demo"
+    client.put("/api/account/keys/groq", json={"api_key": GROQ_KEY})
+    meta = client.get("/api/meta").json()
+    assert meta["model"] == {"provider": "groq", "model": "openai/gpt-oss-120b"} and meta["model_source"] == "own_key"
+
+
+class _ModelsHttp:
+    """Fake provider for available_models: answers /key and /models."""
+
+    status = 200
+    key_status = 200
+
+    def __init__(self, *args, **kwargs):
+        pass
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return False
+
+    async def get(self, url, headers=None):
+        assert headers["Authorization"].startswith("Bearer ")
+        if url.endswith("/key"):
+            return SimpleNamespace(status_code=_ModelsHttp.key_status, json=lambda: {})
+        data = [{"id": i} for i in ["openai/gpt-oss-120b", "whisper-large-v3", "meta-llama/llama-prompt-guard-2-22m",
+                                    "models/gemini-2.5-flash", "canopylabs/orpheus-v1-english"]]
+        return SimpleNamespace(status_code=_ModelsHttp.status, json=lambda: {"data": data})
+
+
+def test_available_models_lists_chat_models_and_rejects_bad_keys(monkeypatch):
+    import httpx
+
+    from agentic_chatbot.services.user_keys import UserKeyError
+
+    monkeypatch.setattr(httpx, "AsyncClient", _ModelsHttp)
+    _ModelsHttp.status, _ModelsHttp.key_status = 200, 200
+    assert asyncio.run(REAL_AVAILABLE_MODELS("groq", GROQ_KEY)) == ["openai/gpt-oss-120b", "gemini-2.5-flash"]
+    _ModelsHttp.status = 401
+    with pytest.raises(UserKeyError, match="rejected this key"):
+        asyncio.run(REAL_AVAILABLE_MODELS("groq", GROQ_KEY))
+    _ModelsHttp.status, _ModelsHttp.key_status = 200, 401
+    with pytest.raises(UserKeyError, match="OpenRouter rejected"):
+        asyncio.run(REAL_AVAILABLE_MODELS("openrouter", GROQ_KEY))
+
+
+# ── the 8 Dec doubled-words bug: the inner model reported to the turn's callbacks too ─
+
+class _Seen:
+    """A streaming callback handler like LangGraph's: counts tokens and model runs."""
+
+    def __init__(self):
+        from langchain_core.callbacks import AsyncCallbackHandler
+
+        seen = self
+
+        class Handler(AsyncCallbackHandler):
+            async def on_llm_new_token(self, token, **kwargs):
+                seen.tokens.append(token)
+
+            async def on_chat_model_start(self, *args, **kwargs):
+                seen.starts += 1
+
+            async def on_llm_end(self, *args, **kwargs):
+                seen.ends += 1
+
+        self.tokens, self.starts, self.ends = [], 0, 0
+        self.handler = Handler()
+
+
+def test_streaming_inside_a_graph_node_sends_each_token_once():
+    """Inside a LangGraph node the run config is in a context variable, and the provider's client picked it up:
+    every token reached the UI twice ("Short Short answer answer") until the chain called it without callbacks."""
+    from langchain_core.runnables import RunnableLambda
+
+    seen = _Seen()
+
+    async def node(_):
+        text = ""
+        async for chunk in chain(Fake(reply="Short answer here")).astream("hi"):
+            text += chunk.content
+        return text
+
+    out = asyncio.run(RunnableLambda(node).ainvoke("q", config={"callbacks": [seen.handler]}))
+    assert out == "Short answer here "
+    assert "".join(seen.tokens) == "Short answer here ", "each token once"
+    assert seen.starts == 1 and seen.ends == 1, "one model run, so tokens aren't counted twice either"
+
+
+def test_a_plain_call_inside_a_node_is_one_model_run():
+    from langchain_core.runnables import RunnableLambda
+
+    seen = _Seen()
+
+    async def node(_):
+        return (await chain(Fake(reply="hello")).ainvoke("hi")).content
+
+    assert asyncio.run(RunnableLambda(node).ainvoke("q", config={"callbacks": [seen.handler]})) == "hello"
+    assert seen.starts == 1 and seen.ends == 1, "the daily token count saw the call once"

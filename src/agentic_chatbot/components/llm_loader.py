@@ -282,7 +282,7 @@ def _cached_user_chain(keys: tuple[tuple[str, str, str], ...], role: Role) -> Ba
     for provider, model, api_key in keys:
         tag = hashlib.sha256(api_key.encode()).hexdigest()[:12]
         candidates.append(Candidate(provider, model, build_llm(provider, model, role, api_key=api_key, retries=0),
-                                    breaker_key=f"own:{tag}:{provider}", shared=False))
+                                    breaker_key=f"own:{tag}:{provider}:{model}", shared=False))
     return FallbackChatModel(candidates=candidates, own_keys=True)
 
 

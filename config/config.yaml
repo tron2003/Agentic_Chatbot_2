@@ -32,8 +32,9 @@ llm:
   # Free tiers used as fallbacks (LLM_FALLBACK=groq,gemini in .env), or as the main provider.
   # Both speak the OpenAI API; see components/resilient_llm.py for how the chain picks one.
   groq:
-    model_name: ${GROQ_MODEL:-llama-3.3-70b-versatile}
-    router_model_name: ${GROQ_ROUTER_MODEL:-llama-3.1-8b-instant}
+    # Groq retired its Llama 3.3 models; these are what a free key lists today (check: Settings → Model).
+    model_name: ${GROQ_MODEL:-openai/gpt-oss-120b}
+    router_model_name: ${GROQ_ROUTER_MODEL:-openai/gpt-oss-20b}
     base_url: https://api.groq.com/openai/v1
     api_key: ${GROQ_API_KEY}
     temperature: 0.3

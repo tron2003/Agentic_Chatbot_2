@@ -132,6 +132,23 @@ async def save_key(provider: str, body: KeyIn, request: Request):
     return saved
 
 
+@router.get("/keys/{provider}/models")
+async def key_models(provider: str, request: Request):
+    """The chat models the saved key for this provider can use today, asked from the provider."""
+    principal: Principal = request.state.principal
+    if provider not in user_keys.PROVIDERS:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Unknown provider.")
+    key = await user_keys._saved_key(principal.user_id, provider)
+    if not key:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "No saved key for that provider.")
+    try:
+        models = await user_keys.available_models(provider, key)
+    except user_keys.UserKeyError as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
+    preferred = [m for m in user_keys.PREFERRED[provider] if m in models]
+    return {"provider": provider, "models": preferred + sorted(m for m in models if m not in preferred)}
+
+
 @router.delete("/keys/{provider}", status_code=status.HTTP_204_NO_CONTENT)
 async def remove_key(provider: str, request: Request):
     principal: Principal = request.state.principal

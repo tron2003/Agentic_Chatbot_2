@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased: Phase 2, app state in Postgres (2026-12-09)
+
+### Changed: the model choice and connections live in the database when there is one
+- New `services/app_settings.py` and table `chatbot_settings (key, value JSONB, updated_at)`. With `DB_URI` set, the model picker's choice (`model_selection`) and the Connections panel (`connections`: MCP servers added in the UI, per-tool Always allow / Ask first / Off) are kept there instead of `config/*.json`, so a deploy or restart doesn't lose them and every copy of the app sees the same values.
+- Without a database nothing changes: the JSON files are used as before (laptop, offline app). An existing JSON file is copied into the table the first time a database is configured; "Reset to .env" removes the row and the old file, so it doesn't come back.
+- **Reads never wait on the database after startup.** Values are cached in memory and served stale-while-revalidate: after 10 s the cached value is still returned at once and one background thread fetches a fresh one. A change on this copy applies immediately; on another copy within about 10 s. A failed refresh keeps serving the last value. Loaded at startup, before MCP servers start.
+- In production a configured database is always used (an outage is an error, not a silent switch to files the next deploy wipes); in development an unreachable database falls back to the files, like the chat store.
+- The connections value is encrypted with `USER_KEYS_SECRET` (Fernet) before it is stored, because MCP server headers and env hold tokens. If the secret changes, the stored value is ignored with a warning instead of crashing.
+
+### Changed: upload progress is recorded in the store
+- New table `chatbot_jobs (id, owner_id, data JSONB, updated_at)`. Each job is written when it starts, when its stage changes, at most every 2 s while it embeds, and when it ends. `GET /api/documents/jobs` looks in memory first, then the store, so a poll that lands on another copy of the app (or arrives after a restart) still finds the job.
+- A job that hasn't moved for 10 minutes (30 for one still queued behind others) is reported as failed: "The server restarted before this file was indexed. Upload it again." instead of spinning forever.
+- The final state is written last, after any progress write still in flight (which could otherwise turn "done" back into "embedding"), as a shielded task that `shutdown()` waits for, so stopping the server can't cut it off.
+- Finished jobs are pruned after an hour; deleting an account deletes its job records (they hold file names).
+
+### Tests
+- `tests/test_app_state.py` (21): file vs database choice, production never falling back, the model choice in the table, the one-time copy from JSON, reset, caching (50 reads, 0 queries), background refresh, a failed refresh, encrypted connections, callers editing a copy, an unreadable sealed value, a job seen from another copy, a dead server's job, a queued job, owner isolation, early failures recorded, pruning, and the status API after a restart.
+- 3 of them run against a real Postgres when `TEST_DB_URI` is set: settings round trip, jobs round trip with account deletion, and the Phase 1 SQL for own API keys, usage and deleting a user (first run against Postgres, 9 Dec, on a throwaway `reittia_test` database).
+
 ## Unreleased: Phase 2, files that survive a restart (Supabase Storage) (2026-12-09)
 
 ### Added: `services/file_storage.py`

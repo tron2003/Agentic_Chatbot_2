@@ -48,7 +48,7 @@ def _fresh_state(tmp_path, monkeypatch):
     from agentic_chatbot.core.settings import reset_caches
     from agentic_chatbot.integrations.config import reset_integrations
     from agentic_chatbot.mcp.mcp_manager import mcp_manager
-    from agentic_chatbot.services import knowledge_base, long_term_memory, store
+    from agentic_chatbot.services import app_settings, knowledge_base, long_term_memory, store
     from agentic_chatbot.services.file_storage import reset_file_storage
     from agentic_chatbot.services.ingest_jobs import reset_ingest_jobs
     from agentic_chatbot.services.spreadsheets import reset_sync_state
@@ -58,6 +58,7 @@ def _fresh_state(tmp_path, monkeypatch):
     monkeypatch.setenv("FILE_STORAGE", "local")
     reset_file_storage()
     reset_sync_state()
+    app_settings.set_backend(None)  # also clears the settings cache
     # Never read or write the real model picker choice from tests.
     monkeypatch.setenv("MODEL_SELECTION_PATH", str(tmp_path / "model_selection.json"))
     monkeypatch.setenv("CONNECTIONS_PATH", str(tmp_path / "connections.json"))

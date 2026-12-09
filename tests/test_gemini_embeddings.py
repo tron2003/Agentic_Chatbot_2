@@ -198,7 +198,8 @@ def gemini_config(monkeypatch):
 
 def test_loader_builds_gemini_embeddings(gemini_config):
     emb = embedding_loader.get_embeddings()
-    assert isinstance(emb, GeminiEmbeddings) and emb.dimensions == 768
+    model = getattr(emb, "inner", emb)              # behind the embedding cache
+    assert isinstance(model, GeminiEmbeddings) and model.dimensions == 768
     assert embedding_loader.embedding_signature() == "gemini:gemini-embedding-001:768"
 
 

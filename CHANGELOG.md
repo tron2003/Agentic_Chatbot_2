@@ -1,5 +1,42 @@
 # Changelog
 
+## Unreleased: Phase 2 finished: measured start-up, lazy numpy, small pools, embedding cache (2026-12-09)
+
+### Added: `scripts/measure.py`
+- Starts the app in fresh processes and reports the median of `--runs`: time and memory (RSS) after import, `create_app()`, startup and first use (an upload of a Markdown file and a CSV, a search, a spreadsheet query), and which heavy libraries are loaded at each point.
+- Profiles: `--offline` (default; demo model, fake embeddings, no database, comparable anywhere), `--render` (what Render runs: Gemini embeddings into a throwaway collection, no reranker, no MCP, with .env's keys and database), `--real` (.env as is). Uploads are deleted afterwards.
+- `--url` measures a running server: the first `/health` (cold start), time to first token and full answer (p50/p95), document search (p50/p95). `--json` saves the numbers.
+
+### Measured (laptop, `--render`, median of 3)
+
+| | before | after |
+|---|---|---|
+| import | 1.43 s, 96 MB | 1.26 s, 87 MB |
+| ready to serve | 2.77 s, 138 MB | 2.44 s, 128 MB |
+| after first use | 4.60 s, 212 MB | 1.84 s, 212 MB (repeated text served from the embedding cache) |
+
+- The plan's "290 MB, 16 s" was measured with the old setup (Ollama, the reranker, Node MCP servers). In the Render setup pandas, DuckDB, the reranker and sentence-transformers already loaded only on first use; numpy was the one heavy library left at import.
+
+### Changed: numpy loads on first use
+- `components/vector_store_loader.py` imported `InMemoryVectorStore` at module level, which pulls in numpy (~100 ms, ~9 MB) at start even with Postgres. It's now imported when a store is built.
+
+### Changed: small, shared connection pools (`core/db.py`)
+- The chat store, LangGraph's memory (checkpointer + long-term store) and the vector store each had their own pool: up to 10 + 5 + 15 = 30 connections, with 4 + 4 kept open while idle (psycopg's default `min_size`). Now one set of limits: `DB_POOL_SIZE=4` per pool (12 at most), `DB_POOL_MIN=1` kept open, extra idle connections close after `DB_POOL_MAX_IDLE_SECONDS=300`.
+- Every pool checks a connection before handing it out (`check_connection` / `pool_pre_ping`): a serverless database such as Neon suspends when idle and drops open connections, which used to make the first query after a pause fail.
+- Pools are named (`chat-store`, `langgraph-memory`, `embedding-cache`) so logs say which one.
+
+### Added: embedding cache (`components/embedding_cache.py`)
+- The same text is never embedded twice. Two layers: an LRU in memory (2,048 vectors stored as float32 arrays, ~6 MB) and, with a reachable database, the table `chatbot_embedding_cache (key, vector BYTEA, created_at)`, shared by every copy of the app and kept across restarts. A batch is looked up in one query; only the misses go to the model, in one call.
+- The key is a SHA-256 of the model signature, the task (passage or question, which Gemini embeds differently) and the text, so a new model or size never reuses old vectors. Rows older than 30 days are pruned.
+- A database problem switches the Postgres layer off for a minute; embedding carries on without it.
+- `/api/meta` → `knowledge_base.embeddings.cache` reports the layers, hits, misses, requests saved and hit rate. The health check and the Ollama warm-up call the model directly, past the cache. `EMBED_CACHE=false` turns it off.
+
+### Fixed: a settings race
+- `get_settings()` was a plain `lru_cache`. A background thread that started reading the settings just before a reset (a `.env` reload, or a test changing an environment variable) stored its stale copy right after the reset, so later callers got the old values. Found as a flaky test (`LLM_PROVIDER` "changing back" to demo); in production it could undo a `.env` reload. The cache is now keyed by a generation number that every reset bumps, so a late, stale result is never served.
+
+### Tests
+- `tests/test_phase2_runtime.py` (16; 2 against real Postgres with `TEST_DB_URI`): the cache (one call per question, only new texts sent, order kept, passages vs questions, new model ≠ old vectors, survives a restart, bounded and compact, a broken database, switched off, `/api/meta`), pool limits (and that both psycopg pools use them), no heavy library loaded at start, the settings race, and `measure.py` itself.
+
 ## Unreleased: Phase 2, app state in Postgres (2026-12-09)
 
 ### Changed: the model choice and connections live in the database when there is one

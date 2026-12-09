@@ -150,6 +150,7 @@ def test_ollama_embeddings_client_builds_with_keep_alive(monkeypatch):
     get_embeddings.cache_clear()
     try:
         emb = get_embeddings()
+        emb = getattr(emb, "inner", emb)  # the model behind the embedding cache
         assert emb.keep_alive == 1800 and emb.client_kwargs["timeout"] == 185.0
     finally:
         get_embeddings.cache_clear()

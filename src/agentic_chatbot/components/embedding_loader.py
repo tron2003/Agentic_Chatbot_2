@@ -65,6 +65,14 @@ def request_timeout() -> float:
 
 @lru_cache(maxsize=1)
 def get_embeddings() -> Embeddings:
+    """The embedding model the app uses, behind the embedding cache (components/embedding_cache.py)."""
+    from agentic_chatbot.components.embedding_cache import wrap
+
+    return wrap(build_embeddings(), embedding_signature())
+
+
+def build_embeddings() -> Embeddings:
+    """The embedding model itself, without the cache."""
     cfg = config_section("embeddings")
     provider = embedding_provider()
 

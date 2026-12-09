@@ -71,6 +71,12 @@ embeddings:
   timeout_seconds: ${EMBED_TIMEOUT_SECONDS:-60}         # one batch of passages, or one search, once the model is loaded
   load_timeout_seconds: ${EMBED_LOAD_TIMEOUT_SECONDS:-180}  # the first call, while Ollama loads the model (~80 s on a busy laptop)
   batch_size: ${EMBED_BATCH_SIZE:-16}                   # passages embedded per call; the file chip shows progress per batch
+  # The same text is never embedded twice (components/embedding_cache.py): an LRU in memory, plus a
+  # Postgres table when DB_URI is reachable. Saves Gemini's ~1,000 free requests a day for new text.
+  cache:
+    enabled: ${EMBED_CACHE:-true}
+    memory_items: ${EMBED_CACHE_MEMORY_ITEMS:-2048}   # 768-number vectors: ~3 KB each, ~6 MB in all
+    days: ${EMBED_CACHE_DAYS:-30}                      # rows older than this are pruned
   ollama:
     # 0.6b: 639 MB, 1024-dim vectors. Changing the model later means re-adding your documents.
     model: ${OLLAMA_EMBED_MODEL:-qwen3-embedding:0.6b}

@@ -299,7 +299,9 @@ def check_embeddings(deep: bool) -> Check:
 
     started = time.monotonic()
     try:
-        vector = get_embeddings().embed_query("health check")
+        embeddings = get_embeddings()
+        # Ask the model itself: the embedding cache would answer this fixed text after the first time.
+        vector = getattr(embeddings, "inner", embeddings).embed_query("health check")
     except Exception as exc:  # noqa: BLE001
         return Check("Embeddings", FAIL, f"{detail}: embedding failed ({_first_line(exc)})",
                      fix="free some memory, or restart Ollama", required=True)

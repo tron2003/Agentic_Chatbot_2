@@ -115,7 +115,10 @@ async def warm_up() -> float | None:
     started = time.monotonic()
     try:
         await ensure_embeddings_ready()
-        await run_embedding(get_embeddings().embed_query, "warm-up", what="loading the model")
+        embeddings = get_embeddings()
+        # The model itself, not the cache: the point is to make Ollama load it.
+        model = getattr(embeddings, "inner", embeddings)
+        await run_embedding(model.embed_query, "warm-up", what="loading the model")
     except Exception as exc:  # noqa: BLE001 - warm-up is best effort
         logger.info("Embedding warm-up skipped: %s", getattr(exc, "public_message", None) or exc)
         return None
@@ -132,6 +135,9 @@ def warmup_enabled() -> bool:
 
 
 def status() -> dict[str, Any]:
-    """For /api/meta: is the model loaded, and how long the last warm-up took."""
+    """For /api/meta: is the model loaded, how long the last warm-up took, and the cache's hit rate."""
+    from agentic_chatbot.components import embedding_cache
+
     return {"warm": is_warm(), "last_load_seconds": _last_load_seconds,
-            "timeout_seconds": batch_timeout(), "load_timeout_seconds": load_timeout()}
+            "timeout_seconds": batch_timeout(), "load_timeout_seconds": load_timeout(),
+            "cache": embedding_cache.status()}

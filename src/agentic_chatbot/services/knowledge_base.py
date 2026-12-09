@@ -36,6 +36,7 @@ from agentic_chatbot.core.tenancy import ALL_USERS, LOCAL_USER, as_user, owner_f
 from agentic_chatbot.exception.exception import FileProcessingException, VectorStoreException
 from agentic_chatbot.integrations.webhooks import emit_event
 from agentic_chatbot.services.doc_keywords import KEYWORDS_VERSION, extract_keywords
+from agentic_chatbot.services.file_storage import StorageError
 from agentic_chatbot.services.spreadsheets import is_spreadsheet, remove_copies, save_copy, warm_cache
 from agentic_chatbot.services.store import get_store
 from agentic_chatbot.utils.document_loader import DocumentLoader
@@ -163,7 +164,8 @@ class KnowledgeBase:
             try:
                 await asyncio.to_thread(save_copy, path, doc_id, display_name)
                 await asyncio.to_thread(warm_cache)
-            except OSError as exc:
+            except (OSError, StorageError) as exc:
+                # The document is still searchable as text; only calculations on it are unavailable.
                 logger.warning("Couldn't keep a copy of %s for calculations: %s", display_name, exc)
         self._invalidate()
         emit_event("document.ingested", {k: v for k, v in record.items() if k != "chunk_ids"})

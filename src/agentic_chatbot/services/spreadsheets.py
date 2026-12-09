@@ -6,6 +6,8 @@ text search can't add up a column. So a copy of each spreadsheet is kept in
 ``workspace/data/<doc_id>.<ext>`` (with ``<doc_id>.json`` holding its display
 name), parsed into one table per sheet, and the agent queries them with
 read-only SQL through DuckDB: sums, averages, filters, group-bys, top-N.
+With ``FILE_STORAGE=supabase`` the copies live in the bucket under ``data/``
+and ``workspace/data`` is a cache filled from it (services/file_storage.py).
 
 Parsing handles typical exported reports: title rows above the header,
 empty rows and columns, numbers written as "1,23,456.00", "₹ 500" or "(300)",
@@ -54,25 +56,113 @@ def is_spreadsheet(name: str) -> bool:
 
 
 def save_copy(src: Path, doc_id: str, display_name: str) -> None:
+    """Keep the spreadsheet for calculations: in remote storage first (when set), then in the local cache.
+
+    Remote first, so a sync running at the same moment can't mistake the new local copy for a stale one."""
+    from agentic_chatbot.services.file_storage import get_file_storage, is_remote
+
     folder = data_dir()
     folder.mkdir(parents=True, exist_ok=True)
     ext = Path(display_name).suffix.lower() or src.suffix.lower()
+    meta = json.dumps({"name": display_name}).encode("utf-8")
+    if is_remote():
+        storage = get_file_storage()
+        storage.put(f"{DATA_PREFIX}/{doc_id}{ext}", src.read_bytes())
+        storage.put(f"{DATA_PREFIX}/{doc_id}.json", meta, "application/json")
     shutil.copyfile(src, folder / f"{doc_id}{ext}")
-    (folder / f"{doc_id}.json").write_text(json.dumps({"name": display_name}), encoding="utf-8")
+    (folder / f"{doc_id}.json").write_bytes(meta)
+
+
+def _forget(path: Path) -> None:
+    with _lock:
+        for key in [k for k in _cache if k[0] == str(path)]:
+            del _cache[key]
 
 
 def remove_copies(doc_id: str) -> None:
+    from agentic_chatbot.services.file_storage import StorageError, get_file_storage, is_remote
+
     folder = data_dir()
-    if folder.is_dir():
-        for p in folder.glob(f"{doc_id}.*"):
-            with _lock:
-                for key in [k for k in _cache if k[0] == str(p)]:
-                    del _cache[key]
-            p.unlink(missing_ok=True)
+    names = [p.name for p in folder.glob(f"{doc_id}.*")] if folder.is_dir() else []
+    for name in names:
+        _forget(folder / name)
+        (folder / name).unlink(missing_ok=True)
+    if is_remote():
+        storage = get_file_storage()
+        try:
+            keys = [k for k in storage.list(DATA_PREFIX) if Path(k).stem == doc_id]
+            storage.delete(keys)
+        except StorageError as exc:  # the document is gone either way; a leftover file is only storage
+            logger.warning("Couldn't delete the stored copy of %s: %s", doc_id, exc)
+
+
+# ── remote storage sync (FILE_STORAGE=supabase) ───────────────────────────────
+# workspace/data is then only a cache: the bucket is the source of truth. A restarted or second
+# server fills its cache from the bucket, and drops local copies the bucket no longer has (a
+# document deleted on another server). Checked at most every SYNC_SECONDS, plus at startup.
+
+DATA_PREFIX = "data"
+SYNC_SECONDS = 60.0
+STALE_GRACE_SECONDS = 120.0   # a local copy this new may still be on its way to the bucket
+_sync_lock = threading.Lock()
+_last_sync = 0.0
+
+
+def sync_from_storage(force: bool = False) -> int:
+    """Download spreadsheets the cache lacks and drop ones the bucket no longer has. Returns files downloaded."""
+    global _last_sync
+    import time
+
+    from agentic_chatbot.services.file_storage import get_file_storage, is_remote
+
+    if not is_remote():
+        return 0
+    with _sync_lock:
+        now = time.monotonic()
+        if not force and _last_sync and now - _last_sync < SYNC_SECONDS:
+            return 0
+        storage = get_file_storage()
+        remote = {Path(k).name for k in storage.list(DATA_PREFIX)}
+        folder = data_dir()
+        folder.mkdir(parents=True, exist_ok=True)
+        local = {p.name for p in folder.iterdir() if p.is_file() and not p.name.endswith(".part")}
+        downloaded = 0
+        for name in sorted(remote - local):
+            data = storage.get(f"{DATA_PREFIX}/{name}")
+            if data is None:
+                continue
+            tmp = folder / f"{name}.part"
+            tmp.write_bytes(data)
+            tmp.replace(folder / name)
+            downloaded += 1
+        wall = time.time()
+        for name in sorted(local - remote):
+            path = folder / name
+            if wall - path.stat().st_mtime > STALE_GRACE_SECONDS:
+                _forget(path)
+                path.unlink(missing_ok=True)
+        _last_sync = time.monotonic()
+    if downloaded:
+        logger.info("Fetched %d spreadsheet file(s) from %s storage", downloaded, storage.backend)
+    return downloaded
+
+
+def reset_sync_state() -> None:
+    global _last_sync
+    _last_sync = 0.0
+
+
+def _sync_quietly(force: bool = False) -> None:
+    try:
+        sync_from_storage(force=force)
+    except Exception as exc:  # noqa: BLE001 - work with what's cached rather than fail the answer
+        logger.warning("Couldn't sync spreadsheets from storage: %s", exc)
 
 
 def warm_cache() -> int:
-    """Parse every stored spreadsheet once (blocking: run in a thread). Returns the number of tables."""
+    """Fetch (remote storage) and parse every stored spreadsheet once (blocking: run in a thread).
+    Returns the number of tables."""
+    _sync_quietly(force=True)
     try:
         return len(load_tables())
     except Exception as exc:  # never break startup or an upload over this
@@ -255,6 +345,7 @@ def _read(path: Path) -> list[tuple[str | None, Any]]:
 
 
 def load_tables() -> list[Table]:
+    _sync_quietly()  # remote storage: pick up sheets added or removed on another server (rate-limited)
     tables: list[Table] = []
     used: set[str] = set()
     for path, display in _files():

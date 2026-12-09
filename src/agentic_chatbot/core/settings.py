@@ -145,6 +145,14 @@ class Settings(BaseSettings):
     vector_db_uri: str | None = None
     db_pool_size: int = 10
 
+    # Files that must outlive a restart (spreadsheet copies the agent calculates with), see
+    # services/file_storage.py. "local" = workspace/ on this machine; "supabase" = a Supabase Storage
+    # bucket, for hosts whose disk is wiped on every deploy or restart (Render's free plan).
+    file_storage: str = "local"
+    supabase_url: str = ""                   # https://<project>.supabase.co
+    supabase_service_key: str = ""           # the secret key (sb_secret_…), server-side only
+    supabase_bucket: str = "uploads"         # a private bucket
+
     # HTTP
     allowed_origins: str = (
         "http://localhost:3000,http://127.0.0.1:3000,http://localhost:5173,http://127.0.0.1:5173"

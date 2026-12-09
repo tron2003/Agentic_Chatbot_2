@@ -436,9 +436,39 @@ def check_api_server(deep: bool) -> Check:
     return Check("API server", OK, f"running at http://127.0.0.1:{port} · chats in {meta.get('persistence')}")
 
 
+def check_file_storage(deep: bool) -> Check:
+    """Where kept files (spreadsheet copies) live; a deep check lists the bucket once."""
+    s = get_settings()
+    kind = (s.file_storage or "local").strip().lower()
+    if kind == "local":
+        if s.is_production:
+            return Check("File storage", WARN, "local disk: kept spreadsheets are lost when the host wipes it",
+                         fix="on Render's free plan set FILE_STORAGE=supabase")
+        return Check("File storage", OK, f"local · {s.workspace_dir / 'data'}")
+    from agentic_chatbot.services.file_storage import get_file_storage
+
+    try:
+        storage = get_file_storage()
+    except Exception as exc:  # noqa: BLE001 - missing settings
+        return Check("File storage", FAIL, getattr(exc, "public_message", None) or str(exc),
+                     fix="set SUPABASE_URL and SUPABASE_SERVICE_KEY in .env", required=True)
+    detail = f"supabase · bucket {s.supabase_bucket}"
+    if not deep:
+        return Check("File storage", OK, detail, required=True)
+    started = time.monotonic()
+    try:
+        files = storage.list("data")
+    except Exception as exc:  # noqa: BLE001
+        return Check("File storage", FAIL, f"{detail}: {_first_line(exc)}",
+                     fix="check the key, and that the bucket exists and is private", required=True)
+    return Check("File storage", OK, f"{detail} · {len(files)} kept file(s) · {time.monotonic() - started:.1f} s",
+                 required=True)
+
+
 QUICK: list[Callable[[bool], Check]] = [
     check_config, check_docker, check_postgres, check_vector_db, check_llm_main, check_llm_router,
-    check_embeddings, check_reranker, check_web_search, check_workspace, check_mcp, check_integrations,
+    check_embeddings, check_reranker, check_web_search, check_workspace, check_file_storage, check_mcp,
+    check_integrations,
 ]
 
 

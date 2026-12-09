@@ -114,6 +114,12 @@ class FileProcessingException(CustomException):
     public_message = "The file could not be processed."
 
 
+class ConfigurationException(CustomException):
+    error_code = "CONFIGURATION_ERROR"
+    status_code = 503
+    public_message = "The server is missing a setting."
+
+
 class ToolExecutionException(CustomException):
     error_code = "TOOL_EXECUTION_ERROR"
     status_code = 500

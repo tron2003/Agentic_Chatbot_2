@@ -167,7 +167,7 @@ async def upload_job_status(ids: str = Query(..., max_length=2000, description="
     jobs = get_ingest_jobs()
     found, missing = [], []
     for job_id in [i.strip() for i in ids.split(",") if i.strip()][:MAX_FILES_PER_UPLOAD]:
-        job = jobs.get(job_id)
+        job = await jobs.lookup(job_id)  # here, or in the store (another copy of the app, or before a restart)
         if job:
             found.append(IngestJobOut(**job.public()))
         else:

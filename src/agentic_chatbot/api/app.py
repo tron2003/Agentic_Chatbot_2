@@ -39,6 +39,7 @@ from agentic_chatbot.integrations.registry import probe_agents
 from agentic_chatbot.integrations.webhooks import dispatcher
 from agentic_chatbot.mcp.mcp_manager import mcp_manager
 from agentic_chatbot.pipelines.chatbot_pipeline import ChatbotPipeline
+from agentic_chatbot.services import app_settings
 from agentic_chatbot.services.ingest_jobs import get_ingest_jobs
 from agentic_chatbot.services.knowledge_base import get_knowledge_base
 from agentic_chatbot.services.long_term_memory import set_memory_store
@@ -60,6 +61,8 @@ async def lifespan(app: FastAPI):
     store = await init_store()
     if settings.effective_vector_db_uri:  # warm the cached probe so /api/meta never waits on it
         await asyncio.to_thread(check_postgres, settings.effective_vector_db_uri)
+    # Model choice and connections from the database (services/app_settings.py), before MCP starts.
+    await asyncio.to_thread(app_settings.warm)
     memory = MemoryLoader()
     checkpointer = await memory.load_memory()   # short-term memory (per conversation)
     long_term = await memory.load_store()       # long-term memory (across conversations)

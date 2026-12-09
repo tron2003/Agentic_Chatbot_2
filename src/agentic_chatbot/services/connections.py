@@ -1,9 +1,12 @@
 """
-MCP servers added in the UI, and per-tool settings, saved as JSON.
+MCP servers added in the UI, and per-tool settings.
 
-``config/connections.json`` by default (``CONNECTIONS_PATH`` to move it), git-ignored
-like ``model_selection.json``. Servers from ``config/mcp_servers.yaml`` are not copied
-here: only whether they are switched on. Shape:
+With a database (``DB_URI``): the ``connections`` row of the ``chatbot_settings``
+table, encrypted with ``USER_KEYS_SECRET`` (services/app_settings.py). Without one:
+``config/connections.json`` (``CONNECTIONS_PATH`` to move it), git-ignored like
+``model_selection.json``; an existing file is copied into the database once.
+Servers from ``config/mcp_servers.yaml`` are not copied here: only whether they
+are switched on. Shape:
 
     {
       "servers": {"notes": {"transport": "http", "url": "https://…/mcp", "headers": {...}, "enabled": true}},
@@ -31,8 +34,11 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from agentic_chatbot.core.settings import PROJECT_ROOT
+from agentic_chatbot.services import app_settings
 
 logger = logging.getLogger(__name__)
+
+SETTING_KEY = "connections"
 
 ToolSetting = Literal["auto", "ask", "off"]
 TOOL_SETTINGS: tuple[str, ...] = ("auto", "ask", "off")
@@ -55,9 +61,37 @@ def _empty() -> dict[str, Any]:
     return {"servers": {}, "file_servers": {}, "tools": {}}
 
 
+def _clean(raw: Any) -> dict[str, Any]:
+    data = _empty()
+    if isinstance(raw, dict):
+        for key in data:
+            if isinstance(raw.get(key), dict):
+                data[key] = raw[key]
+    data["tools"] = {k: v for k, v in data["tools"].items() if v in TOOL_SETTINGS}
+    return data
+
+
+def _read_file() -> dict[str, Any] | None:
+    path = connections_path()
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as exc:
+        logger.warning("Ignoring unreadable connections file %s: %s", path, exc)
+        return None
+
+
 def load() -> dict[str, Any]:
-    """The saved connections (a copy). Re-read only when the file changes."""
+    """The saved connections (a copy).
+
+    With a database: the ``connections`` row of chatbot_settings (services/app_settings.py),
+    encrypted because server headers and env hold secrets, cached and refreshed in the
+    background. Without one: the JSON file, re-read only when it changes."""
     global _cache
+    if app_settings.uses_database():
+        stored = app_settings.get(SETTING_KEY, legacy=_sealed_file)
+        return _clean(deepcopy(app_settings.unseal(stored)))  # callers edit what they get
     path = connections_path()
     try:
         mtime = path.stat().st_mtime_ns
@@ -65,26 +99,26 @@ def load() -> dict[str, Any]:
         return _empty()
     if _cache and _cache[0] == str(path) and _cache[1] == mtime:
         return deepcopy(_cache[2])
-    data = _empty()
-    try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
-        for key in data:
-            if isinstance(raw.get(key), dict):
-                data[key] = raw[key]
-        data["tools"] = {k: v for k, v in data["tools"].items() if v in TOOL_SETTINGS}
-    except (OSError, ValueError, AttributeError) as exc:
-        logger.warning("Ignoring unreadable connections file %s: %s", path, exc)
+    data = _clean(_read_file())
     with _lock:
         _cache = (str(path), mtime, data)
     return deepcopy(data)
 
 
+def _sealed_file() -> Any:
+    raw = _read_file()
+    return None if raw is None else app_settings.seal(raw)
+
+
 def save(data: dict[str, Any]) -> None:
     global _cache
-    path = connections_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
     body = {**{k: data.get(k) or {} for k in ("servers", "file_servers", "tools")},
             "updated_at": datetime.now(UTC).isoformat()}
+    if app_settings.uses_database():
+        app_settings.put(SETTING_KEY, app_settings.seal(body))
+        return
+    path = connections_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")
     with _lock:
         tmp.write_text(json.dumps(body, indent=2, ensure_ascii=False), encoding="utf-8")

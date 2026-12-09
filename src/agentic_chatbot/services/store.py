@@ -173,6 +173,16 @@ class ChatStore(ABC):
     @abstractmethod
     async def delete_user_key(self, user_id: str, provider: str) -> bool: ...
 
+    # upload indexing jobs (services/ingest_jobs.py), so every copy of the app can report progress.
+    # ``job`` is the job's fields as JSON; owner_id and updated_at (epoch seconds) are also columns.
+    # No owner filtering here: ingest_jobs checks the owner itself.
+    @abstractmethod
+    async def save_job(self, job: dict) -> None: ...
+    @abstractmethod
+    async def get_job(self, job_id: str) -> dict | None: ...
+    @abstractmethod
+    async def delete_jobs_before(self, updated_before: float) -> int: ...
+
 
 def _usage_row(messages: int = 0, tokens: int = 0, upload_bytes: int = 0) -> dict:
     return {"messages": int(messages), "tokens": int(tokens), "upload_bytes": int(upload_bytes)}
@@ -200,6 +210,7 @@ class MemoryStore(ChatStore):
         self._tokens: dict[str, dict] = {}
         self._usage: dict[tuple[str, date], dict] = {}
         self._user_keys: dict[tuple[str, str], dict] = {}
+        self._jobs: dict[str, dict] = {}
         self._lock = asyncio.Lock()
 
     def _conv_row(self, conversation_id: str) -> dict | None:
@@ -482,6 +493,8 @@ class MemoryStore(ChatStore):
     async def delete_user(self, user_id: str) -> bool:
         for k in [k for k in self._user_keys if k[0] == user_id]:
             del self._user_keys[k]
+        for k in [k for k, j in self._jobs.items() if j.get("owner_id") == user_id]:
+            del self._jobs[k]
         if self._users.pop(user_id, None) is None:
             return False
         await self.delete_user_sessions(user_id)
@@ -502,6 +515,19 @@ class MemoryStore(ChatStore):
 
     async def delete_user_key(self, user_id: str, provider: str) -> bool:
         return self._user_keys.pop((user_id, provider), None) is not None
+
+    async def save_job(self, job: dict) -> None:
+        self._jobs[job["id"]] = deepcopy(job)
+
+    async def get_job(self, job_id: str) -> dict | None:
+        job = self._jobs.get(job_id)
+        return deepcopy(job) if job else None
+
+    async def delete_jobs_before(self, updated_before: float) -> int:
+        old = [k for k, j in self._jobs.items() if float(j.get("updated_at") or 0) < updated_before]
+        for k in old:
+            del self._jobs[k]
+        return len(old)
 
 
 # ─── Postgres ───────────────────────────────────────────────────────────────
@@ -605,6 +631,22 @@ _SCHEMA = [
         model       TEXT NOT NULL DEFAULT '',
         created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         PRIMARY KEY (user_id, provider)
+    )""",
+    # Upload indexing jobs (services/ingest_jobs.py): progress any copy of the app can report.
+    """
+    CREATE TABLE IF NOT EXISTS chatbot_jobs (
+        id          TEXT PRIMARY KEY,
+        owner_id    TEXT NOT NULL,
+        data        JSONB NOT NULL,
+        updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )""",
+    "CREATE INDEX IF NOT EXISTS idx_chatbot_jobs_updated ON chatbot_jobs (updated_at)",
+    # Server-wide settings (services/app_settings.py also creates it, for scripts that run without the store).
+    """
+    CREATE TABLE IF NOT EXISTS chatbot_settings (
+        key         TEXT PRIMARY KEY,
+        value       JSONB NOT NULL,
+        updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )""",
 ]
 
@@ -969,6 +1011,7 @@ class PostgresStore(ChatStore):
 
     async def delete_user(self, user_id: str) -> bool:
         await self._fetch("DELETE FROM chatbot_user_keys WHERE user_id = %s", (user_id,))
+        await self._fetch("DELETE FROM chatbot_jobs WHERE owner_id = %s", (user_id,))  # file names in progress records
         # Sessions and one-time tokens go with the user row (ON DELETE CASCADE).
         return bool(await self._fetch("DELETE FROM chatbot_users WHERE id = %s RETURNING id", (user_id,)))
 
@@ -987,6 +1030,22 @@ class PostgresStore(ChatStore):
     async def delete_user_key(self, user_id: str, provider: str) -> bool:
         return bool(await self._fetch(
             "DELETE FROM chatbot_user_keys WHERE user_id = %s AND provider = %s RETURNING provider", (user_id, provider)))
+
+    async def save_job(self, job: dict) -> None:
+        await self._fetch(
+            "INSERT INTO chatbot_jobs (id, owner_id, data, updated_at) VALUES (%s, %s, %s::jsonb, to_timestamp(%s)) "
+            "ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data, updated_at = EXCLUDED.updated_at",
+            (job["id"], job.get("owner_id") or LOCAL_USER, json.dumps(job, default=str),
+             float(job.get("updated_at") or 0)))
+
+    async def get_job(self, job_id: str) -> dict | None:
+        rows = await self._fetch("SELECT data FROM chatbot_jobs WHERE id = %s", (job_id,))
+        return dict(rows[0]["data"]) if rows else None
+
+    async def delete_jobs_before(self, updated_before: float) -> int:
+        rows = await self._fetch("DELETE FROM chatbot_jobs WHERE updated_at < to_timestamp(%s) RETURNING id",
+                                 (float(updated_before),))
+        return len(rows)
 
 
 # ─── singleton ──────────────────────────────────────────────────────────────

@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased: Phase 2, files that survive a restart (Supabase Storage) (2026-12-09)
+
+### Added: `services/file_storage.py`
+- One small interface (put / get / delete / list, keyed by paths like `data/<doc_id>.xlsx`) with two backends: `LocalStorage` (the workspace folder, `FILE_STORAGE=local`, the default) and `SupabaseStorage` (Supabase's Storage REST API over httpx, `FILE_STORAGE=supabase` with `SUPABASE_URL`, `SUPABASE_SERVICE_KEY`, `SUPABASE_BUCKET`).
+- Local writes go through a `.part` file and a rename, so a reader never sees half a file. Keys can't contain `..`.
+- Supabase errors say what to fix: a 401/403 points at the secret key (not the publishable one), a missing bucket says to create a private bucket with that name. A missing object is `None`, not an error. Listing pages through any number of files.
+
+### Changed: kept spreadsheets live in the bucket when `FILE_STORAGE=supabase`
+- Uploaded spreadsheets were kept only in `workspace/data` for calculations, which Render's free plan wipes on every deploy and restart. Now they are written to the bucket first, then to `workspace/data`, which becomes a cache.
+- **Sync:** at startup, and at most once a minute before a calculation, the cache downloads files it lacks (a restarted or second server) and drops copies the bucket no longer has (deleted on another server). Copies younger than 2 minutes are kept, since they may still be on their way. If storage is down, calculations use what's cached.
+- Deleting a document (or an account) deletes its stored copy too. If saving a copy fails, the document is still indexed for search; only calculations on it are unavailable, and the log says so.
+- Uploads themselves are still only temporary files: their text lives in pgvector after indexing.
+
+### Added
+- `python scripts/check_storage.py`: saves, lists, reads back and deletes one test file, with timings; proves the URL, key and bucket before deploying.
+- Health check: a "File storage" line (a deep check lists the bucket); a warning in production with `FILE_STORAGE=local`.
+- `ConfigurationException` (503) for settings that are missing or wrong.
+
+### Tests
+- `tests/test_file_storage.py` (16) against an in-memory fake of Supabase's API: round trip, upsert, missing object, bad key, missing bucket, paging, key safety, config errors, a spreadsheet surviving a wiped disk and still adding up, deletes reaching the bucket, the stale-copy rule, the sync rate limit, a storage outage, and no network calls with `FILE_STORAGE=local`. Tests always run with `FILE_STORAGE=local`, whatever `.env` says.
+
 ## Unreleased: Phase 2, Gemini embeddings for the hosted app (2026-12-09)
 
 ### Added: `EMBEDDING_PROVIDER=gemini` (`components/gemini_embeddings.py`)

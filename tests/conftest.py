@@ -49,9 +49,15 @@ def _fresh_state(tmp_path, monkeypatch):
     from agentic_chatbot.integrations.config import reset_integrations
     from agentic_chatbot.mcp.mcp_manager import mcp_manager
     from agentic_chatbot.services import knowledge_base, long_term_memory, store
+    from agentic_chatbot.services.file_storage import reset_file_storage
     from agentic_chatbot.services.ingest_jobs import reset_ingest_jobs
+    from agentic_chatbot.services.spreadsheets import reset_sync_state
 
     monkeypatch.setenv("WORKSPACE_DIR", str(tmp_path / "workspace"))
+    # Never touch a real Supabase bucket from tests, whatever .env says.
+    monkeypatch.setenv("FILE_STORAGE", "local")
+    reset_file_storage()
+    reset_sync_state()
     # Never read or write the real model picker choice from tests.
     monkeypatch.setenv("MODEL_SELECTION_PATH", str(tmp_path / "model_selection.json"))
     monkeypatch.setenv("CONNECTIONS_PATH", str(tmp_path / "connections.json"))

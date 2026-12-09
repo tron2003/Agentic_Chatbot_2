@@ -50,6 +50,13 @@ def _embedding_hint(exc: Exception, fallback: str) -> str:
     """Turn the most common embedding failures into a message that says what to do."""
     text = str(exc).lower()
     provider = embedding_provider()
+    # pgvector's words: "different vector dimensions 1024 and 768" / "expected 1024 dimensions, not 768"
+    if "different vector dimensions" in text or ("expected" in text and "dimensions, not" in text):
+        # pgvector refuses to compare vectors of different sizes: the library was indexed with another model.
+        return ("Your documents were indexed with a different embedding model. Set RAG_COLLECTION to a new name "
+                "and move them with: python scripts/reindex.py --from-collection <old name> (or add them again).")
+    if provider == "gemini" and str(exc).startswith("Gemini"):
+        return str(exc)  # GeminiEmbeddingError messages already say what to do
     if provider == "ollama":
         block = config_section("embeddings").get("ollama") or {}
         model = block.get("model", "qwen3-embedding:0.6b")

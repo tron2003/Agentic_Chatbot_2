@@ -266,6 +266,17 @@ def check_embeddings(deep: bool) -> Check:
         if not (cfg.get("openai") or {}).get("api_key"):
             return Check("Embeddings", FAIL, "OpenAI embeddings need OPENAI_API_KEY", fix="set OPENAI_API_KEY in .env", required=True)
         detail = f"openai · {(cfg.get('openai') or {}).get('model')}"
+    elif provider == "gemini":
+        from agentic_chatbot.components.embedding_loader import embedding_signature
+
+        if not (cfg.get("gemini") or {}).get("api_key"):
+            return Check("Embeddings", FAIL, "Gemini embeddings need GEMINI_API_KEY",
+                         fix="set GEMINI_API_KEY in .env (free at aistudio.google.com)", required=True)
+        try:
+            detail = embedding_signature().replace(":", " · ")
+        except Exception as exc:  # noqa: BLE001 - e.g. an unsupported GEMINI_EMBED_DIMENSIONS
+            return Check("Embeddings", FAIL, getattr(exc, "public_message", None) or str(exc),
+                         fix="set GEMINI_EMBED_DIMENSIONS to 768, 1536 or 3072", required=True)
     else:
         base = _ollama_url()
         model = str((cfg.get("ollama") or {}).get("model") or "qwen3-embedding:0.6b")

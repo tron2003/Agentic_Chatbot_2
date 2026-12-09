@@ -64,7 +64,8 @@ llm:
   max_retries: 2
 
 embeddings:
-  # ollama | openai | fake ("fake" is deterministic and only for tests/demo)
+  # ollama | gemini | openai | fake ("fake" is deterministic and only for tests/demo)
+  # ollama on the laptop; gemini on Render (free, nothing to load in 512 MB of RAM).
   provider: ${EMBEDDING_PROVIDER:-ollama}
   # Time limits, so a slow or stuck embedding model ends in a clear error instead of an endless spinner.
   timeout_seconds: ${EMBED_TIMEOUT_SECONDS:-60}         # one batch of passages, or one search, once the model is loaded
@@ -84,9 +85,19 @@ embeddings:
   openai:
     model: ${OPENAI_EMBED_MODEL:-text-embedding-3-small}
     api_key: ${OPENAI_API_KEY}
+  # Free hosted embeddings for the deployed app (components/gemini_embeddings.py): no model to load,
+  # no RAM on the server. Free tier: ~100 requests/min and 1,000/day, so uploads are paced.
+  gemini:
+    model: ${GEMINI_EMBED_MODEL:-gemini-embedding-001}
+    api_key: ${GEMINI_API_KEY}
+    # 768 | 1536 | 3072. 768 keeps a quarter of the storage of 3072 with little loss in search quality.
+    dimensions: ${GEMINI_EMBED_DIMENSIONS:-768}
+    requests_per_minute: ${GEMINI_EMBED_RPM:-100}
 
 rag:
-  collection: chatbot_docs
+  # Vectors from different embedding models can't be mixed: give each model its own collection
+  # (e.g. RAG_COLLECTION=chatbot_docs_gemini768) and move documents over with scripts/reindex.py.
+  collection: ${RAG_COLLECTION:-chatbot_docs}
   k: 6                 # passages sent to the model
   fetch_k: 24          # candidates considered by MMR
   lambda_mult: 0.6     # MMR diversity (0 = diverse, 1 = similar)

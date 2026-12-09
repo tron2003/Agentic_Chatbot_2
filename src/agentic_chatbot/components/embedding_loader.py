@@ -94,6 +94,23 @@ def get_embeddings() -> Embeddings:
             )
         return OpenAIEmbeddings(model=block.get("model", "text-embedding-3-small"), api_key=block["api_key"])
 
+    if provider == "gemini":
+        from agentic_chatbot.components.gemini_embeddings import GeminiEmbeddings
+
+        block = cfg.get("gemini") or {}
+        if not block.get("api_key"):
+            raise VectorStoreException(
+                "GEMINI_API_KEY missing for embeddings",
+                public_message="Gemini embeddings need GEMINI_API_KEY in .env (free at aistudio.google.com).",
+            )
+        return GeminiEmbeddings(
+            block["api_key"],
+            model=str(block.get("model") or "gemini-embedding-001"),
+            dimensions=gemini_dimensions(),
+            per_minute=int(block.get("requests_per_minute") or 100),
+            timeout=request_timeout(),
+        )
+
     if provider == "fake":
         from langchain_core.embeddings import DeterministicFakeEmbedding
 
@@ -101,8 +118,42 @@ def get_embeddings() -> Embeddings:
 
     raise VectorStoreException(
         f"Unknown embedding provider {provider}",
-        public_message=f"Unknown embedding provider '{provider}'. Use ollama, openai or fake.",
+        public_message=f"Unknown embedding provider '{provider}'. Use ollama, gemini, openai or fake.",
     )
+
+
+GEMINI_DIMENSIONS = (768, 1536, 3072)  # the sizes Google recommends for gemini-embedding-001
+
+
+def gemini_dimensions() -> int:
+    block = config_section("embeddings").get("gemini") or {}
+    try:
+        dims = int(block.get("dimensions") or 768)
+    except (TypeError, ValueError):
+        dims = 768
+    if dims not in GEMINI_DIMENSIONS:
+        raise VectorStoreException(
+            f"Unsupported Gemini embedding size {dims}",
+            public_message=f"GEMINI_EMBED_DIMENSIONS must be one of {', '.join(map(str, GEMINI_DIMENSIONS))}.",
+        )
+    return dims
+
+
+def embedding_signature() -> str:
+    """Which model made the vectors, e.g. "gemini:gemini-embedding-001:768".
+
+    Vectors from different models (or sizes) can't be compared, so a change of
+    signature means the documents must be re-indexed (scripts/reindex.py)."""
+    cfg = config_section("embeddings")
+    provider = embedding_provider()
+    if provider == "gemini":
+        block = cfg.get("gemini") or {}
+        return f"gemini:{block.get('model') or 'gemini-embedding-001'}:{gemini_dimensions()}"
+    if provider == "ollama":
+        return f"ollama:{(cfg.get('ollama') or {}).get('model', 'qwen3-embedding:0.6b')}"
+    if provider == "openai":
+        return f"openai:{(cfg.get('openai') or {}).get('model', 'text-embedding-3-small')}"
+    return provider
 
 
 class EmbeddingLoader:

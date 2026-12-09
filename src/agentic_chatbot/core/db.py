@@ -50,3 +50,59 @@ def unreachable_hint(uri: str, reason: str) -> str:
 
 def reset_postgres_check() -> None:
     check_postgres.cache_clear()
+
+
+# ── connection pools ─────────────────────────────────────────────────────────
+# Three pools talk to Postgres (chat store, LangGraph memory, vector store). They share one set of
+# limits so the total stays small and predictable: at most 3 × DB_POOL_SIZE connections.
+
+POOLS = 3
+
+
+def psycopg_pool_options() -> dict:
+    """Keyword arguments for psycopg_pool's (Async)ConnectionPool.
+
+    * ``min_size``: connections kept open while idle (psycopg's default is 4 per pool).
+    * ``max_idle``: extra idle connections close after this long.
+    * ``check``: test a connection before handing it out. A serverless database (Neon) suspends
+      when idle and drops open connections; without the check the first query after a pause
+      fails with "server closed the connection unexpectedly"."""
+    from psycopg_pool import AsyncConnectionPool
+
+    from agentic_chatbot.core.settings import get_settings
+
+    s = get_settings()
+    size = max(1, int(s.db_pool_size))
+    return {
+        "min_size": max(0, min(int(s.db_pool_min), size)),
+        "max_size": size,
+        "max_idle": max(30.0, float(s.db_pool_max_idle_seconds)),
+        "check": AsyncConnectionPool.check_connection,
+    }
+
+
+def sqlalchemy_pool_options() -> dict:
+    """``engine_args`` for SQLAlchemy (the PGVector store) with the same limits.
+
+    QueuePool keeps up to ``pool_size`` connections and opens up to ``max_overflow`` more under
+    load (SQLAlchemy's defaults are 5 + 10). ``pool_pre_ping`` does what ``check`` does above;
+    ``pool_recycle`` replaces connections older than the idle limit."""
+    from agentic_chatbot.core.settings import get_settings
+
+    s = get_settings()
+    size = max(1, int(s.db_pool_size))
+    keep = max(1, min(int(s.db_pool_min) or 1, size))
+    return {
+        "pool_size": keep,
+        "max_overflow": size - keep,
+        "pool_pre_ping": True,
+        "pool_recycle": int(max(30.0, float(s.db_pool_max_idle_seconds))),
+        "pool_timeout": 15,
+        "connect_args": {"connect_timeout": 5},
+    }
+
+
+def max_connections() -> int:
+    from agentic_chatbot.core.settings import get_settings
+
+    return POOLS * max(1, int(get_settings().db_pool_size))

@@ -661,21 +661,23 @@ def _own(alias: str = "") -> tuple[str, tuple]:
 class PostgresStore(ChatStore):
     backend = "postgres"
 
-    def __init__(self, uri: str, pool_size: int = 5) -> None:
+    def __init__(self, uri: str) -> None:
         self._uri = pg_conninfo(uri)
-        self._pool_size = pool_size
         self._pool = None
 
     async def init(self) -> None:
         from psycopg.rows import dict_row
         from psycopg_pool import AsyncConnectionPool
 
+        from agentic_chatbot.core.db import psycopg_pool_options
+
         try:
             self._pool = AsyncConnectionPool(
                 conninfo=self._uri,
-                max_size=self._pool_size,
                 kwargs={"autocommit": True, "prepare_threshold": 0, "row_factory": dict_row, "connect_timeout": 5},
                 open=False,
+                name="chat-store",
+                **psycopg_pool_options(),  # small and shared limits (core/db.py)
             )
             await self._pool.open(wait=True, timeout=15)
             async with self._pool.connection() as conn:

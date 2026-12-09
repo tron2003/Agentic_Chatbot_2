@@ -37,7 +37,7 @@ class MemoryLoader:
             return InMemorySaver()
 
         if settings.is_production:
-            return await self._postgres(settings.db_uri, settings.db_pool_size)
+            return await self._postgres(settings.db_uri)
 
         # Development: skip Postgres straight away when the shared startup probe failed.
         if await asyncio.to_thread(check_postgres, settings.db_uri):
@@ -47,7 +47,7 @@ class MemoryLoader:
             )
             return InMemorySaver()
         try:
-            return await self._postgres(settings.db_uri, settings.db_pool_size)
+            return await self._postgres(settings.db_uri)
         except Exception as exc:
             logger.error("Postgres checkpointer unavailable (%s); falling back to in-memory", exc)
             return InMemorySaver()
@@ -72,16 +72,19 @@ class MemoryLoader:
         self.store_backend = "memory"
         return InMemoryStore()
 
-    async def _postgres(self, uri: str, size: int) -> BaseCheckpointSaver:
+    async def _postgres(self, uri: str) -> BaseCheckpointSaver:
         from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
         from psycopg.rows import dict_row
         from psycopg_pool import AsyncConnectionPool
 
+        from agentic_chatbot.core.db import psycopg_pool_options
+
         pool = AsyncConnectionPool(
             conninfo=pg_conninfo(uri),
-            max_size=size,
             kwargs={"autocommit": True, "prepare_threshold": 0, "row_factory": dict_row, "connect_timeout": 5},
             open=False,
+            name="langgraph-memory",
+            **psycopg_pool_options(),  # small and shared limits (core/db.py)
         )
         try:
             await pool.open(wait=True, timeout=15)

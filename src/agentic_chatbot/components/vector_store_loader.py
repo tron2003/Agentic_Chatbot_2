@@ -16,13 +16,15 @@ from __future__ import annotations
 
 import logging
 from functools import lru_cache
-
-from langchain_core.vectorstores import InMemoryVectorStore, VectorStore
+from typing import TYPE_CHECKING
 
 from agentic_chatbot.components.embedding_loader import get_embeddings
-from agentic_chatbot.core.db import check_postgres, unreachable_hint
+from agentic_chatbot.core.db import check_postgres, sqlalchemy_pool_options, unreachable_hint
 from agentic_chatbot.core.settings import config_section, get_settings, sqlalchemy_uri
 from agentic_chatbot.exception.exception import VectorStoreException
+
+if TYPE_CHECKING:  # importing them pulls in numpy (~100 ms, ~10 MB): wait until a store is built
+    from langchain_core.vectorstores import VectorStore
 
 logger = logging.getLogger(__name__)
 
@@ -44,6 +46,8 @@ def vector_backend() -> str:
 @lru_cache(maxsize=1)
 def get_vector_store() -> VectorStore:
     global _backend
+    from langchain_core.vectorstores import InMemoryVectorStore
+
     embeddings = get_embeddings()
     settings = get_settings()
     uri = settings.effective_vector_db_uri
@@ -71,7 +75,7 @@ def get_vector_store() -> VectorStore:
             collection_name=str(config_section("rag").get("collection", "chatbot_docs")),
             connection=sqlalchemy_uri(uri),
             use_jsonb=True,
-            engine_args={"connect_args": {"connect_timeout": 5}, "pool_pre_ping": True},
+            engine_args=sqlalchemy_pool_options(),  # small and shared limits (core/db.py)
         )
         logger.info("PGVector store ready")
         _backend = "pgvector"

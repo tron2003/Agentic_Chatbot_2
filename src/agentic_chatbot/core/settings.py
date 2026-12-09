@@ -143,7 +143,13 @@ class Settings(BaseSettings):
     # Databases
     db_uri: str | None = None
     vector_db_uri: str | None = None
-    db_pool_size: int = 10
+    # Connection pools (core/db.py). Three pools talk to Postgres: the chat store, LangGraph's memory
+    # (checkpointer + long-term store share one) and the vector store. Each holds at most DB_POOL_SIZE
+    # connections and keeps DB_POOL_MIN open while idle; extra idle ones close after DB_POOL_MAX_IDLE_SECONDS.
+    # Small by default for Neon's free plan and 512 MB: 3 × 4 = 12 connections at most.
+    db_pool_size: int = 4
+    db_pool_min: int = 1
+    db_pool_max_idle_seconds: float = 300.0
 
     # Files that must outlive a restart (spreadsheet copies the agent calculates with), see
     # services/file_storage.py. "local" = workspace/ on this machine; "supabase" = a Supabase Storage
@@ -251,15 +257,23 @@ class Settings(BaseSettings):
         return self.workspace_dir / "uploads"
 
 
-@lru_cache
-def get_settings() -> Settings:
+# Settings and config.yaml are cached until reset_caches() (a config reload, or a test changing env).
+# The cache is keyed by a generation number that every reset bumps. A plain lru_cache had a race: a
+# background thread that started reading the settings just before a reset would store its stale copy
+# right after the reset, and every later caller got the old values (seen in tests as LLM_PROVIDER
+# "changing back"; in production it could undo a .env reload). A stale result now lands under the
+# old generation's key, where nobody looks.
+_generation = 0
+
+
+@lru_cache(maxsize=4)
+def _settings_for(generation: int) -> Settings:
     return Settings()
 
 
-@lru_cache
-def get_app_config() -> dict[str, Any]:
-    """Load ``config/config.yaml`` with environment expansion."""
-    path = get_settings().config_path
+@lru_cache(maxsize=4)
+def _config_for(generation: int) -> dict[str, Any]:
+    path = _settings_for(generation).config_path
     if not path.exists():
         return {}
     with open(path, encoding="utf-8") as fh:
@@ -267,14 +281,34 @@ def get_app_config() -> dict[str, Any]:
     return expand_env(raw)
 
 
+def get_settings() -> Settings:
+    return _settings_for(_generation)
+
+
+def get_app_config() -> dict[str, Any]:
+    """Load ``config/config.yaml`` with environment expansion."""
+    return _config_for(_generation)
+
+
+def _bump() -> None:
+    global _generation
+    _generation += 1
+    _settings_for.cache_clear()
+    _config_for.cache_clear()
+
+
+# Callers (and tests) clear these the lru_cache way.
+get_settings.cache_clear = _bump  # type: ignore[attr-defined]
+get_app_config.cache_clear = _bump  # type: ignore[attr-defined]
+
+
 def config_section(name: str) -> dict[str, Any]:
     return dict(get_app_config().get(name) or {})
 
 
 def reset_caches() -> None:
-    """Used by tests after changing environment variables."""
-    get_settings.cache_clear()
-    get_app_config.cache_clear()
+    """After a config reload, or in tests after changing environment variables."""
+    _bump()
 
 
 def reload_if_changed(force: bool = False) -> bool:

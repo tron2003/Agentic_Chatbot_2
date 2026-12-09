@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased: Phase 2, Gemini embeddings for the hosted app (2026-12-09)
+
+### Added: `EMBEDDING_PROVIDER=gemini` (`components/gemini_embeddings.py`)
+- `gemini-embedding-001` over Google's REST API (`batchEmbedContents`), so the server loads no embedding model: Ollama stays for the laptop, Gemini is for Render's 512 MB.
+- Passages are embedded as `RETRIEVAL_DOCUMENT` and questions as `RETRIEVAL_QUERY` (the model is trained for that split; the OpenAI-compatible endpoint can't send it).
+- 768-number vectors by default (`GEMINI_EMBED_DIMENSIONS`: 768, 1536 or 3072), a quarter of the 3072 default's storage; every vector is normalised to length 1, as Google asks for sizes below 3072.
+- Free-tier pacing: a sliding one-minute window (`GEMINI_EMBED_RPM`, 100, counting each text as a request) waits instead of hitting 429; 429/5xx answers are retried with Google's suggested delay (Retry-After or RetryInfo); a delay over 20 s means the quota is gone, so it fails at once with a message saying so. At most 100 texts per call. The key goes in the `x-goog-api-key` header, never in the URL.
+- Health check (`/api/health`) and upload error messages know about Gemini.
+
+### Added: one collection per embedding model, and `scripts/reindex.py`
+- `RAG_COLLECTION` (default `chatbot_docs`) names the pgvector collection, so vectors of different sizes are never mixed. `embedding_signature()` names the model behind the vectors (e.g. `gemini:gemini-embedding-001:768`).
+- `scripts/reindex.py --from-collection chatbot_docs` re-embeds the stored passages into the current collection without re-uploading files (chunk IDs stay, the registry is unchanged). It skips passages already moved, so it can resume the next day on the free tier; `--dry-run` only counts.
+- A search against vectors of another size now says to re-index instead of a raw pgvector error.
+
+### Tests
+- `tests/test_gemini_embeddings.py` (16): request shape and task types, normalisation, batches of 100, the rate window, retry vs used-up quota, bad key, config validation, re-index planning.
+
 ## Unreleased: Phase 1, model fallback, your own keys, account self-service, Brevo email (2026-12-08)
 
 ### Added: a model fallback chain that survives rate limits and outages (`components/resilient_llm.py`)

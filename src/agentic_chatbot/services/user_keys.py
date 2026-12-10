@@ -109,6 +109,19 @@ def _fernet(secret: str) -> Any:
     return Fernet(base64.urlsafe_b64encode(hashlib.sha256(secret.encode()).digest()))
 
 
+def _previous_secrets() -> list[str]:
+    """Old secrets that may still decrypt (USER_KEYS_SECRET_PREVIOUS, comma-separated), during a rotation."""
+    return [s.strip() for s in get_settings().user_keys_secret_previous.split(",") if s.strip()]
+
+
+@lru_cache(maxsize=4)
+def _multi(current: str, previous: tuple[str, ...]) -> Any:
+    """Encrypts with the current secret; decrypts with it or any previous one (key rotation)."""
+    from cryptography.fernet import MultiFernet
+
+    return MultiFernet([_fernet(current), *(_fernet(s) for s in previous if s != current)])
+
+
 def available() -> tuple[bool, str]:
     """(can keys be saved here, why not)."""
     if _secret() is None:
@@ -124,15 +137,33 @@ def encrypt(text: str) -> str:
 
 
 def decrypt(token: str) -> str | None:
+    return decrypt_with_status(token)[0]
+
+
+def decrypt_with_status(token: str) -> tuple[str | None, bool]:
+    """(plain text or None, True when it was encrypted with a previous secret and should be re-encrypted)."""
     from cryptography.fernet import InvalidToken
 
     secret = _secret()
     if secret is None:
-        return None
+        return None, False
     try:
-        return _fernet(secret).decrypt(token.encode()).decode()
+        return _fernet(secret).decrypt(token.encode()).decode(), False
     except (InvalidToken, ValueError):
-        return None
+        pass
+    previous = tuple(_previous_secrets())
+    if not previous:
+        return None, False
+    try:
+        return _multi(secret, previous).decrypt(token.encode()).decode(), True
+    except (InvalidToken, ValueError):
+        return None, False
+
+
+def rotate(token: str) -> str | None:
+    """The same secret re-encrypted under the current USER_KEYS_SECRET, or None if no secret can read it."""
+    plain, _ = decrypt_with_status(token)
+    return None if plain is None else encrypt(plain)
 
 
 # ── per-request context ──────────────────────────────────────────────────────
@@ -173,11 +204,20 @@ async def load_keys(user_id: str) -> tuple[UserKey, ...]:
     for row in rows:
         if row["provider"] not in PROVIDERS:
             continue
-        plain = decrypt(row["ciphertext"])
+        plain, stale = decrypt_with_status(row["ciphertext"])
         if plain is None:
             logger.warning("A saved %s key can't be decrypted (USER_KEYS_SECRET changed?); skipping it",
                            row["provider"], extra={"user_id": user_id})
             continue
+        if stale:
+            # Encrypted with a previous secret: re-encrypt it with the current one now (lazy rotation), so
+            # USER_KEYS_SECRET_PREVIOUS can be removed once every key has been used or rotate_keys.py has run.
+            try:
+                await get_store().set_user_key(user_id, row["provider"], encrypt(plain), plain[-4:], row.get("model") or "")
+                logger.info("Re-encrypted a saved key with the current secret",
+                            extra={"user_id": user_id, "provider": row["provider"]})
+            except Exception as exc:  # noqa: BLE001 - the key still works this turn
+                logger.warning("Couldn't re-encrypt a saved key: %s", exc)
         keys.append(UserKey(row["provider"], plain, row.get("model") or PROVIDERS[row["provider"]]["default_model"]))
     return tuple(sorted(keys, key=lambda k: _order(k.provider)))
 

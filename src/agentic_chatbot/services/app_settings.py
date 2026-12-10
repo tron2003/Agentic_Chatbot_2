@@ -223,6 +223,25 @@ def seal(value: Any) -> Any:
     return {"sealed": user_keys.encrypt(json.dumps(value, ensure_ascii=False))}
 
 
+def reseal(key: str) -> str:
+    """Re-encrypt a sealed setting with the current USER_KEYS_SECRET (key rotation).
+    Returns "rotated", "current", "plain", "missing" or "unreadable"."""
+    from agentic_chatbot.services import user_keys
+
+    value = get(key)
+    if value is None:
+        return "missing"
+    if not (isinstance(value, dict) and set(value) == {"sealed"}):
+        return "plain"
+    text, stale = user_keys.decrypt_with_status(str(value["sealed"]))
+    if text is None:
+        return "unreadable"
+    if not stale:
+        return "current"
+    put(key, seal(json.loads(text)))
+    return "rotated"
+
+
 def unseal(value: Any) -> Any:
     """The inverse of ``seal``; None when it can't be decrypted (the secret changed)."""
     from agentic_chatbot.services import user_keys

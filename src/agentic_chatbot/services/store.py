@@ -172,6 +172,9 @@ class ChatStore(ABC):
         """[{provider, ciphertext, last4, model, created_at}], oldest first."""
     @abstractmethod
     async def delete_user_key(self, user_id: str, provider: str) -> bool: ...
+    @abstractmethod
+    async def all_user_keys(self) -> list[dict]:
+        """Every saved key, all users ([{user_id, provider, ciphertext, last4, model}]): for scripts/rotate_keys.py."""
 
     # upload indexing jobs (services/ingest_jobs.py), so every copy of the app can report progress.
     # ``job`` is the job's fields as JSON; owner_id and updated_at (epoch seconds) are also columns.
@@ -515,6 +518,9 @@ class MemoryStore(ChatStore):
 
     async def delete_user_key(self, user_id: str, provider: str) -> bool:
         return self._user_keys.pop((user_id, provider), None) is not None
+
+    async def all_user_keys(self) -> list[dict]:
+        return [{"user_id": uid, **dict(v)} for (uid, _), v in self._user_keys.items()]
 
     async def save_job(self, job: dict) -> None:
         self._jobs[job["id"]] = deepcopy(job)
@@ -1032,6 +1038,10 @@ class PostgresStore(ChatStore):
     async def delete_user_key(self, user_id: str, provider: str) -> bool:
         return bool(await self._fetch(
             "DELETE FROM chatbot_user_keys WHERE user_id = %s AND provider = %s RETURNING provider", (user_id, provider)))
+
+    async def all_user_keys(self) -> list[dict]:
+        return await self._fetch(
+            "SELECT user_id, provider, ciphertext, last4, model FROM chatbot_user_keys ORDER BY user_id, provider")
 
     async def save_job(self, job: dict) -> None:
         await self._fetch(

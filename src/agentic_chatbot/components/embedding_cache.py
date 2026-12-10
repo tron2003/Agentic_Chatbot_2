@@ -83,6 +83,11 @@ class MemoryLayer:
             while len(self._items) > self.max_items:
                 self._items.popitem(last=False)
 
+    def delete(self, keys: list[str]) -> None:
+        with self._lock:
+            for key in keys:
+                self._items.pop(key, None)
+
     def __len__(self) -> int:
         return len(self._items)
 
@@ -155,6 +160,16 @@ class PostgresLayer:
         except Exception as exc:  # noqa: BLE001
             self._trip("write", exc)
 
+    def delete_many(self, keys: list[str]) -> None:
+        """Forget these vectors (a deleted document's passages). Errors are logged, not raised."""
+        if not keys:
+            return
+        try:
+            with self._conn() as conn:
+                conn.execute("DELETE FROM chatbot_embedding_cache WHERE key = ANY(%s)", (keys,))
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Embedding cache: couldn't forget %d vectors: %s", len(keys), exc)
+
     def close(self) -> None:
         if self._pool is not None:
             self._pool.close()
@@ -221,6 +236,18 @@ class CachedEmbeddings(Embeddings):
             found.update(fresh)
         self.stats.add(memory=memory_hits, db=len(db_found), misses=len(todo), saved=0 if todo else 1)
         return [_unpack(found[k]) for k in keys]
+
+    def forget(self, texts: list[str], task: str = "doc") -> int:
+        """Drop these texts' vectors from both layers (when their document is deleted).
+
+        A vector isn't the text, but embeddings can be partly inverted back into text, so a deleted
+        document shouldn't leave them behind. Questions aren't linked to any account; they expire
+        with the rest of the cache (EMBED_CACHE_DAYS)."""
+        keys = list(dict.fromkeys(cache_key(self.signature, task, t) for t in texts))
+        self.memory.delete(keys)
+        if self.db:
+            self.db.delete_many(keys)
+        return len(keys)
 
     def embed_documents(self, texts: list[str]) -> list[list[float]]:
         return self._lookup(list(texts), "doc", self.inner.embed_documents)

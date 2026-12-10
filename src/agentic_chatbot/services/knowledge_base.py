@@ -40,6 +40,7 @@ from agentic_chatbot.services.file_storage import StorageError
 from agentic_chatbot.services.spreadsheets import is_spreadsheet, remove_copies, save_copy, warm_cache
 from agentic_chatbot.services.store import get_store
 from agentic_chatbot.utils.document_loader import DocumentLoader
+from agentic_chatbot.utils.file_sniff import sniff_problem
 
 logger = logging.getLogger(__name__)
 
@@ -123,6 +124,10 @@ class KnowledgeBase:
                           project_id: str | None = None, progress: Progress | None = None) -> dict[str, Any]:
         report = progress or (lambda stage, done, total: None)
         report("parsing", 0, 0)
+        # The bytes must match the name before a parser opens them (utils/file_sniff.py).
+        if problem := await asyncio.to_thread(sniff_problem, path, display_name):
+            raise FileProcessingException(f"Rejected {display_name}: {problem}",
+                                          public_message=f"{display_name} {problem}.")
         cfg = config_section("rag")
         loader = DocumentLoader(int(cfg.get("chunk_size", 1000)), int(cfg.get("chunk_overlap", 150)))
         try:
@@ -244,6 +249,7 @@ class KnowledgeBase:
         if ids:
             try:
                 store = await asyncio.to_thread(get_vector_store)
+                await asyncio.to_thread(self._forget_cached_vectors, store, ids)
                 await asyncio.to_thread(store.delete, ids)
             except Exception as exc:
                 logger.warning("Vector delete failed for %s: %s", doc_id, exc)
@@ -252,6 +258,20 @@ class KnowledgeBase:
         self._invalidate()
         emit_event("document.deleted", {"id": doc_id, "name": record["name"]})
         return True
+
+    @staticmethod
+    def _forget_cached_vectors(store: Any, ids: list[str]) -> None:
+        """Remove the document's passages from the embedding cache too (blocking: run in a thread)."""
+        from agentic_chatbot.components.embedding_loader import get_embeddings
+
+        embeddings = get_embeddings()
+        if not hasattr(embeddings, "forget"):
+            return  # cache switched off
+        try:
+            passages = store.get_by_ids(ids)
+            embeddings.forget([p.page_content for p in passages])
+        except Exception as exc:  # noqa: BLE001 - the document is deleted either way
+            logger.warning("Couldn't clear cached vectors of %d passages: %s", len(ids), exc)
 
     async def clear(self) -> int:
         docs = await get_store().list_documents()

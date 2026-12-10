@@ -1,5 +1,46 @@
 # Changelog
 
+## Unreleased: Render free-plan Blueprint (2026-12-10)
+
+### Changed: `render.yaml` rewritten for the launch stack
+- Before: the old plan's paid `0.5c-512mb` instance, a Render Postgres, Claude + OpenAI embeddings and `WEB_CONCURRENCY=2`. Now: `plan: free` in Singapore, one worker, no Render database.
+- Data outside Render: Neon `DB_URI` (pooled), Supabase Storage (`FILE_STORAGE=supabase`), Brevo email. Models: OpenRouter with `LLM_FALLBACK=groq,gemini` and the shared daily limits. Documents: Gemini embeddings (768 dimensions, `chatbot_docs_gemini768`), reranker off.
+- `WITH_MCP=0` (Render passes env vars to the Docker build as build args), so Render builds the same Node-free image CI smoke-tests; `ENABLE_MCP=true` for remote MCP servers only, with the SSRF guard forced on.
+- Every secret is `sync: false` (asked for once, never in the file). `USER_KEYS_SECRET` is deliberately not `generateValue`: a re-created Blueprint would get a new one and every saved key would become unreadable.
+- `autoDeployTrigger: checksPass` (deploy `main` only after CI passes), `maxShutdownDelaySeconds: 60` for streaming answers, and a build filter so docs- and test-only changes don't rebuild the image. Quotas set explicitly; stored files 100 MB per user (the bucket is 1 GB).
+
+### Added
+- `tests/test_render_blueprint.py`: every variable in the Blueprint must be one the app reads (settings fields, `os.getenv`, `${VAR}` in `config/*.yaml`, Dockerfile `ARG`/`ENV`); secrets never have values; the free-plan decisions hold; the fixed values parse as settings.
+- README "Deploy to Render" rewritten for the free plan.
+
+## Unreleased: security hardening (2026-12-10)
+
+### Added: SSRF guard (`core/net_guard.py`)
+- Remote MCP servers (from the Connections panel or `config/mcp_servers.yaml`) and webhooks may no longer point the server at private or internal addresses: loopback, private ranges, link-local (including the cloud metadata service at `169.254.169.254`), carrier-grade NAT, IPv6 private and IPv4-mapped forms, `localhost`, `*.internal`, `*.local`. Numeric shorthands that mean `127.0.0.1` (`2130706433`, `0x7f.1`, `127.1`, `0177.0.0.1`) are decoded and refused; a public name that resolves to a private address is refused too. Only `http` and `https`.
+- Checked when a server is saved or tested (HTTP 400 with the reason), again every time it connects (status "Blocked address" in the Connections panel), and before every webhook delivery. `httpx_guard_hook` re-checks every request of an httpx client, redirects included, for future fetch tools.
+- `OUTBOUND_ALLOW_PRIVATE` (unset: refused in production, allowed in development, where `localhost` MCP servers are normal) and `OUTBOUND_ALLOW_HOSTS` for trusted exceptions.
+
+### Added: uploads must be what their name says (`utils/file_sniff.py`)
+- Before any parser opens a file, its first bytes must match its extension: `%PDF-` for PDFs; a zip with `[Content_Types].xml` and `word/` or `xl/` for `.docx`/`.xlsx`/`.xlsm`; an OLE2 header for `.xls`; no NUL bytes and no program, archive or PDF signature for text and code (any text encoding is fine; UTF-16 with a BOM too).
+- Office files that unpack to more than 300 MB or 20,000 entries are refused as zip bombs.
+- The upload result says why: "invoice.pdf isn't a real PDF (its contents don't match the name)."
+
+### Changed: security headers
+- A Content-Security-Policy on every response: scripts from this origin only, plus the single inline theme script in `index.html`, allowed by its SHA-256 hash (computed from the built page at startup), never `'unsafe-inline'` or `'unsafe-eval'`; requests to this origin only; no plugins, framing or foreign form targets. The API docs page gets its own policy for Swagger UI.
+- `Cross-Origin-Opener-Policy: same-origin`, and `Strict-Transport-Security` in production. The existing `nosniff`, `X-Frame-Options: DENY`, referrer and permissions policies stay.
+- None of the 15 built JavaScript bundles uses `eval` or `new Function`, so the strict policy doesn't break the UI.
+
+### Fixed: deleting a document left its vectors in the embedding cache
+- Deleting a document (and so an account) now removes its passages' vectors from both layers of the embedding cache. A vector isn't the text, but embeddings can be partly turned back into text. Questions aren't linked to any account; they expire with the cache (30 days).
+- Audit of account deletion: conversations, chat checkpoints, documents (rows, vectors, spreadsheet copies in the bucket, cached vectors), projects, long-term memories, usage, saved keys, sessions, one-time tokens and upload jobs are all removed.
+
+### Added: rotating `USER_KEYS_SECRET` without users re-adding keys
+- `USER_KEYS_SECRET_PREVIOUS` (comma-separated old secrets) can still decrypt; everything new is encrypted with the current secret (Fernet `MultiFernet`). A key read with an old secret is re-encrypted the first time it's used.
+- `python scripts/rotate_keys.py [--dry-run]` re-encrypts every saved key and the stored connections at once and reports what is left on the old secret; then the old value can be removed.
+
+### Tests
+- `tests/test_security.py` (50 with parameters): 20 internal address forms refused, schemes, public names, a public name resolving inside, the allow list, development defaults, shorthand decoding, the Connections API, connect-time blocking, webhooks, the httpx hook; real and disguised files, wrong-kind zips, zip bombs, the upload API; every header, the inline-script hash, the docs policy and HSTS, the real built page; cached vectors forgotten on delete; rotation of keys and connections, and the rotation script.
+
 ## Unreleased: Phase 3 starts: CI runs the Postgres tests and the production image (2026-12-10)
 
 ### Fixed: two packages missing from the requirements

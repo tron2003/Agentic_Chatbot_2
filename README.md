@@ -150,7 +150,13 @@ For compatibility with apps already connected, the `X-Junction-*` webhook header
 
 ## Deploy to Render
 
-`render.yaml` is a Blueprint for a Docker web service and a managed Postgres. In Render choose **New > Blueprint**, select the repo, and fill in `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` (embeddings), `TAVILY_API_KEY` and `API_KEYS` when prompted. Set `API_KEYS` on any public deployment: the UI asks for the key once and keeps it in the browser.
+`render.yaml` is a Blueprint for one Docker web service on Render's **free** plan (0.1 CPU, 512 MB, sleeps after 15 idle minutes). The data lives outside Render: Postgres + pgvector on **Neon**, uploaded files in a private **Supabase** bucket, email through **Brevo**. Create those first, in the same region as the service (Singapore in the Blueprint; Render's region can't be changed later).
+
+1. In Render choose **New > Blueprint** and select the repo.
+2. Fill in the values it asks for: `DB_URI` (Neon's **pooled** connection string), `OPENROUTER_API_KEY`, `GROQ_API_KEY`, `GEMINI_API_KEY`, `USER_KEYS_SECRET` (generate with `python -c "import secrets; print(secrets.token_urlsafe(48))"` and keep a copy), `SUPABASE_URL`, `SUPABASE_SERVICE_KEY`, `BREVO_API_KEY`, `EMAIL_FROM`, `CONTACT_EMAIL`, and optionally `TAVILY_API_KEY`.
+3. After the first deploy, set `PUBLIC_URL` and `ALLOWED_ORIGINS` to the service's `onrender.com` address and sign up: the first account becomes the admin.
+
+Render deploys `main` only after the GitHub Actions checks pass (`autoDeployTrigger: checksPass`). `tests/test_render_blueprint.py` checks that every variable in the Blueprint is one the app reads.
 
 ## Configuration
 

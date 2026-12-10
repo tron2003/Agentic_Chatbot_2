@@ -1,42 +1,147 @@
-# Render Blueprint: one Docker web service (API + UI) and a managed Postgres.
-# New > Blueprint in the Render dashboard, point it at this repo, and fill in the
-# secrets it asks for. Render Postgres supports the pgvector extension, which the
-# app enables on first start.
+# Render Blueprint for Reittiä on Render's FREE plan: one Docker web service (API + UI on one port).
 #
-# Ollama isn't available on Render, so embeddings default to OpenAI here.
+# Data lives outside Render, because a free instance has no persistent disk and Render's free Postgres
+# expires after 30 days:
+#   - Postgres + pgvector: Neon (use the POOLED connection string, the host with "-pooler")
+#   - uploaded files:      a private Supabase Storage bucket
+#   - email:               Brevo's HTTP API (Render's free plan blocks SMTP ports)
+#
+# Setup: Render dashboard > New > Blueprint > pick this repo. Render asks for every "sync: false" value
+# once, when the Blueprint is created; later changes go in the service's Environment page.
+#
+# Free-plan facts this file is built around:
+#   - 0.1 CPU and 512 MB RAM, so ONE worker, no reranker, API embeddings (measured: ~128 MB when ready,
+#     ~212 MB after first use, scripts/measure.py --profile render)
+#   - the service sleeps after 15 minutes without traffic; the first request after that waits for a
+#     cold start (measure it with scripts/measure.py --url after the first deploy)
+#   - no pre-deploy command, so tables are still created at startup (Alembic comes after launch)
 
 services:
   - type: web
-    name: junction
+    name: reittia
     runtime: docker
+    plan: free
+    # Can't be changed later. Singapore is the closest region to India; create the Neon database and the
+    # Supabase project in Singapore too (Neon: AWS ap-southeast-1), or every query crosses an ocean.
+    region: singapore
     dockerfilePath: ./Dockerfile
-    plan: 0.5c-512mb
+    dockerContext: .
     healthCheckPath: /health
+    # Deploy main only after GitHub Actions (tests, Postgres tests, Docker smoke test) pass.
+    autoDeployTrigger: checksPass
+    # Give streaming answers time to finish when a deploy replaces the instance.
+    maxShutdownDelaySeconds: 60
+    # Changes to docs, tests and the changelog don't need a new image.
+    buildFilter:
+      ignoredPaths:
+        - "**/*.md"
+        - docs/**
+        - tests/**
+        - .github/**
+        - eval/**
     envVars:
+      # ── Build ────────────────────────────────────────────────────────────────
+      # Render passes env vars to the Docker build as build args: this skips Node.js, the image CI tests.
+      - key: WITH_MCP
+        value: "0"
+
+      # ── Runtime ──────────────────────────────────────────────────────────────
       - key: ENVIRONMENT
         value: production
-      - key: DB_URI
-        fromDatabase:
-          name: junction-db
-          property: connectionString
-      - key: LLM_PROVIDER
-        value: claude
-      - key: ANTHROPIC_API_KEY
-        sync: false
-      - key: EMBEDDING_PROVIDER
-        value: openai
-      - key: OPENAI_API_KEY
-        sync: false
-      - key: TAVILY_API_KEY
-        sync: false
-      - key: API_KEYS
-        sync: false
-      - key: ENABLE_MCP
-        value: "false"
       - key: WEB_CONCURRENCY
-        value: "2"
+        value: "1"                 # 512 MB fits one worker; the rate limiter is in-process
+      - key: LOG_LEVEL
+        value: INFO
+      - key: PUBLIC_URL
+        sync: false                # https://reittia.onrender.com (whatever Render assigns): base of emailed links
+      - key: ALLOWED_ORIGINS
+        sync: false                # the same address as PUBLIC_URL (the UI is served from the API's origin)
+      - key: CONTACT_EMAIL
+        sync: false                # shown on /privacy, /terms and /delete-account
 
-databases:
-  - name: junction-db
-    plan: 0.1c-256mb
-    postgresMajorVersion: "17"
+      # ── Database (Neon) ──────────────────────────────────────────────────────
+      - key: DB_URI
+        sync: false                # postgresql://…@ep-…-pooler.ap-southeast-1.aws.neon.tech/neondb?sslmode=require
+      - key: DB_POOL_SIZE
+        value: "4"                 # 3 pools × 4 = 12 connections at most
+      - key: DB_POOL_MIN
+        value: "1"
+
+      # ── Models: OpenRouter, then Groq, then Gemini ────────────────────────────
+      - key: LLM_PROVIDER
+        value: openrouter
+      - key: OPENROUTER_API_KEY
+        sync: false                # after the one-time $10 top-up: 1,000 free-model requests a day
+      - key: GROQ_API_KEY
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false                # also used for embeddings
+      - key: LLM_FALLBACK
+        value: groq,gemini
+      - key: LLM_DAILY_LIMITS
+        value: openrouter=1000,groq=1000,gemini=200
+      # Users' own API keys are encrypted with this. Generate it once
+      #   python -c "import secrets; print(secrets.token_urlsafe(48))"
+      # and keep a copy in your password manager: losing it makes every saved key unreadable.
+      # Not generateValue: a re-created Blueprint would silently get a new secret.
+      - key: USER_KEYS_SECRET
+        sync: false
+
+      # ── Documents: Gemini embeddings, no reranker ─────────────────────────────
+      - key: EMBEDDING_PROVIDER
+        value: gemini
+      - key: GEMINI_EMBED_DIMENSIONS
+        value: "768"
+      - key: RAG_COLLECTION
+        value: chatbot_docs_gemini768
+      - key: RAG_RERANK
+        value: "false"             # ~520 ms and ~40 MB per search on CPU; MRR 0.88 → 0.63, the trade-off
+
+      # ── Files (Supabase Storage) ─────────────────────────────────────────────
+      - key: FILE_STORAGE
+        value: supabase
+      - key: SUPABASE_URL
+        sync: false                # https://<project>.supabase.co
+      - key: SUPABASE_SERVICE_KEY
+        sync: false                # the secret key (sb_secret_…), server only
+      - key: SUPABASE_BUCKET
+        value: uploads             # a PRIVATE bucket
+
+      # ── Tools ────────────────────────────────────────────────────────────────
+      - key: TAVILY_API_KEY
+        sync: false                # leave empty to use DuckDuckGo (no key)
+      # Remote (HTTP) MCP servers only: the image has no Node.js, so the built-in stdio servers are skipped.
+      - key: ENABLE_MCP
+        value: "true"
+      - key: OUTBOUND_ALLOW_PRIVATE
+        value: "false"             # SSRF guard: no MCP server or webhook on private/internal addresses
+
+      # ── Accounts and email (Brevo) ───────────────────────────────────────────
+      - key: AUTH_ENABLED
+        value: "true"
+      - key: AUTH_SIGNUP_OPEN
+        value: "true"
+      - key: AUTH_REQUIRE_EMAIL_VERIFICATION
+        value: "true"
+      - key: BREVO_API_KEY
+        sync: false
+      - key: EMAIL_FROM
+        sync: false                # the sender you verified in Brevo, e.g. Reittiä <you@gmail.com>
+      - key: EMAIL_FROM_NAME
+        value: Reittiä
+
+      # ── Limits ───────────────────────────────────────────────────────────────
+      - key: RATE_LIMIT_PER_MINUTE
+        value: "30"
+      - key: MAX_UPLOAD_MB
+        value: "25"
+      - key: QUOTA_MESSAGES_PER_DAY
+        value: "100"
+      - key: QUOTA_TOKENS_PER_DAY
+        value: "300000"
+      - key: QUOTA_UPLOAD_MB_PER_DAY
+        value: "100"
+      - key: QUOTA_MAX_DOCUMENTS
+        value: "100"
+      - key: QUOTA_STORAGE_MB
+        value: "100"               # the whole Supabase bucket is 1 GB on the free plan

@@ -59,6 +59,9 @@ def _fresh_state(tmp_path, monkeypatch):
     reset_file_storage()
     reset_sync_state()
     app_settings.set_backend(None)  # also clears the settings cache
+    from agentic_chatbot.api.middleware import reset_security_headers
+
+    reset_security_headers()
     # Never read or write the real model picker choice from tests.
     monkeypatch.setenv("MODEL_SELECTION_PATH", str(tmp_path / "model_selection.json"))
     monkeypatch.setenv("CONNECTIONS_PATH", str(tmp_path / "connections.json"))

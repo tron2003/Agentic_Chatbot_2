@@ -26,6 +26,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
+from agentic_chatbot.core.net_guard import BlockedURL, check_url_async
 from agentic_chatbot.core.settings import get_settings
 from agentic_chatbot.integrations import agent_bridge
 from agentic_chatbot.integrations.config import WebhookConfig, get_integrations
@@ -101,6 +102,12 @@ class WebhookDispatcher:
     async def _deliver(self, hook: WebhookConfig, event: str, data: dict[str, Any], attempts: int = 3) -> None:
         delivery_id = f"evt_{uuid.uuid4().hex[:20]}"
         body, headers = build_request(hook, event, data, delivery_id)
+        try:
+            await check_url_async(hook.url, what="The webhook URL")  # SSRF guard (core/net_guard.py)
+        except BlockedURL as exc:
+            self.last_status[hook.name] = f"blocked: {exc}"
+            logger.warning("Webhook %s not sent: %s", hook.name, exc)
+            return
         for attempt in range(1, attempts + 1):
             try:
                 async with agent_bridge.client_factory(hook.timeout_seconds) as client:

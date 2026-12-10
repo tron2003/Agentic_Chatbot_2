@@ -24,6 +24,7 @@ from typing import Any
 import yaml
 from langchain_core.tools import BaseTool
 
+from agentic_chatbot.core.net_guard import BlockedURL, check_url_async
 from agentic_chatbot.core.settings import expand_env, get_settings
 from agentic_chatbot.services import connections
 
@@ -130,8 +131,18 @@ class MCPManager:
             state.status, state.detail = blocked
             return state
         state.status, state.detail = "connecting", ""
+        prepared = self._prepare(state)
+        if prepared.get("url"):
+            # Checked again at every connect, not only when saved: a name can start resolving elsewhere,
+            # and servers from config/mcp_servers.yaml never pass through the Connections panel.
+            try:
+                await check_url_async(str(prepared["url"]), what="The server's URL")
+            except BlockedURL as exc:
+                state.status, state.detail = "blocked", str(exc)
+                logger.warning("MCP server %s blocked: %s", state.name, exc)
+                return state
         try:
-            tools = await self._load_server(state.name, self._prepare(state), timeout)
+            tools = await self._load_server(state.name, prepared, timeout)
         except TimeoutError:
             state.status, state.detail = "failed", f"no answer within {timeout:.0f}s"
             logger.warning("MCP server %s timed out", state.name)

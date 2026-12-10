@@ -159,6 +159,11 @@ class Settings(BaseSettings):
     supabase_service_key: str = ""           # the secret key (sb_secret_…), server-side only
     supabase_bucket: str = "uploads"         # a private bucket
 
+    # Outbound requests to addresses people type in (remote MCP servers, webhooks), see core/net_guard.py.
+    # Unset: private and internal addresses are refused in production and allowed in development.
+    outbound_allow_private: bool | None = None
+    outbound_allow_hosts: str = ""           # comma-separated host names allowed anyway (an internal MCP server)
+
     # HTTP
     allowed_origins: str = (
         "http://localhost:3000,http://127.0.0.1:3000,http://localhost:5173,http://127.0.0.1:5173"
@@ -202,6 +207,9 @@ class Settings(BaseSettings):
     # Users' own API keys (services/user_keys.py), encrypted at rest with this secret. Any long random
     # string. Unset: generated into workspace/ in development; in production the feature is off.
     user_keys_secret: str = ""
+    # Rotating it: put the old value here (comma-separated if several), set USER_KEYS_SECRET to the new one,
+    # run scripts/rotate_keys.py (or let keys re-encrypt as they're used), then remove the old value.
+    user_keys_secret_previous: str = ""
 
     # Per-user limits (services/quotas.py), only while accounts are on. 0 = no limit.
     # Days are UTC. The admin and API-key callers are exempt unless QUOTA_EXEMPT_ADMIN=false.
@@ -223,7 +231,8 @@ class Settings(BaseSettings):
     log_format: str = ""  # "json" | "text"; default depends on environment
     log_file: str = ""
 
-    @field_validator("db_uri", "vector_db_uri", "llm_provider", "allow_ui_stdio", "auth_enabled", mode="before")
+    @field_validator("db_uri", "vector_db_uri", "llm_provider", "allow_ui_stdio", "auth_enabled",
+                     "outbound_allow_private", mode="before")
     @classmethod
     def _blank_to_none(cls, v: Any) -> Any:
         return None if isinstance(v, str) and not v.strip() else v

@@ -258,7 +258,7 @@ export interface ConnectionServer {
   headers: Record<string, string>;
   env: Record<string, string>;
   enabled: boolean;
-  status: 'idle' | 'connecting' | 'connected' | 'failed' | 'skipped' | 'disabled';
+  status: 'idle' | 'connecting' | 'connected' | 'failed' | 'skipped' | 'disabled' | 'blocked';
   detail: string;
   checked_at?: string | null;
   tools: ConnectionTool[];

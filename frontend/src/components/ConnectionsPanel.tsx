@@ -14,6 +14,8 @@ const STATUS: Record<ConnectionServer['status'], { label: string; color: string 
   connecting: { label: 'Connecting', color: 'var(--signal)' },
   failed: { label: "Couldn't connect", color: 'var(--danger)' },
   skipped: { label: 'Not started', color: 'var(--route-docs)' },
+  // The URL points at a private or internal address, which the server refuses to contact (SSRF guard).
+  blocked: { label: 'Blocked address', color: 'var(--danger)' },
   disabled: { label: 'Off', color: 'var(--line-strong)' },
   idle: { label: 'Not connected yet', color: 'var(--line-strong)' },
 };

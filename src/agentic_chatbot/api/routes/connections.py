@@ -18,6 +18,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 
 from agentic_chatbot.api.auth import authenticate, require_admin
+from agentic_chatbot.core.net_guard import BlockedURL, check_url_async
 from agentic_chatbot.core.settings import get_settings
 from agentic_chatbot.mcp.mcp_manager import ServerState, mcp_manager
 from agentic_chatbot.services import connections
@@ -79,9 +80,16 @@ def _server(name: str) -> dict:
     return _view(conf, mcp_manager.state(name), connections.tool_settings())
 
 
-def _check_stdio(body: ServerIn) -> None:
+async def _check_server(body: ServerIn) -> None:
+    """Refuse what this server mustn't run or contact: a local command where that's off, or a remote URL
+    that points at a private or internal address (core/net_guard.py)."""
     if body.transport == "stdio" and not get_settings().ui_stdio_allowed:
         raise HTTPException(status.HTTP_403_FORBIDDEN, STDIO_OFF)
+    if body.transport != "stdio" and body.url:
+        try:
+            await check_url_async(body.url, what="The server's URL")
+        except BlockedURL as exc:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from None
 
 
 @router.get("")
@@ -101,7 +109,7 @@ async def list_connections():
 @router.post("/test", dependencies=[Depends(require_admin)])
 async def test_connection(body: ServerIn):
     """Connect once and list the tools, without saving anything."""
-    _check_stdio(body)
+    await _check_server(body)
     state = await mcp_manager.test(body.name, body.stored())
     return {"status": state.status, "detail": state.detail,
             "tools": [describe_tool(t, connections.tool_settings()) for t in state.tools]}
@@ -110,7 +118,7 @@ async def test_connection(body: ServerIn):
 @router.post("", status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_admin)])
 async def add_connection(body: ServerIn):
     """Save a server and connect it. It's saved even if the first connection fails, so it can be fixed."""
-    _check_stdio(body)
+    await _check_server(body)
     if body.name in mcp_manager.configured():
         raise HTTPException(status.HTTP_409_CONFLICT, f"A server called '{body.name}' already exists. Pick another name.")
     data = connections.load()
@@ -134,7 +142,7 @@ async def update_connection(name: str, body: ServerIn):
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"There's no server called '{name}'.")
     if conf.origin != "ui":
         raise HTTPException(status.HTTP_409_CONFLICT, "This server comes from config/mcp_servers.yaml. Edit it there.")
-    _check_stdio(body)
+    await _check_server(body)
     old = conf.config
     stored = body.stored()
     if stored.get("headers"):

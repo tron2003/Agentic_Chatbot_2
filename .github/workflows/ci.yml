@@ -1,22 +1,57 @@
 name: CI
 
+# Every push to main and every pull request: lint, the whole test suite (including the tests that need a
+# real Postgres), the frontend tests and build, and the exact Docker image Render runs, started once.
+# Render's "deploy after CI checks pass" setting then only ships a green main.
+
 on:
   push:
     branches: [main]
   pull_request:
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   backend:
     runs-on: ubuntu-latest
+    services:
+      # A throwaway Postgres with pgvector, like Neon in production. Exists only for this job.
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci
+          POSTGRES_DB: reittia_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ci -d reittia_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      # The tests marked "needs_pg" run only when this is set (they skip on a laptop without it).
+      TEST_DB_URI: postgresql://ci:ci@localhost:5432/reittia_test
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
           cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
       - run: pip install -r requirements-dev.txt
-      - run: ruff check src tests backend_api.py run.py
-      - run: pytest
+      - name: Lint
+        run: ruff check src tests scripts backend_api.py run.py
+      - name: Tests (memory stores, plus the Postgres ones against the service above)
+        run: pytest -rs
+      - name: Postgres tests really ran (not skipped)
+        run: |
+          pytest -q -k postgres -rs tests/test_app_state.py tests/test_phase2_runtime.py | tee pg.txt
+          if grep -q "skipped" pg.txt; then echo "::error::Postgres tests were skipped"; exit 1; fi
 
   frontend:
     runs-on: ubuntu-latest
@@ -39,4 +74,24 @@ jobs:
     needs: [backend, frontend]
     steps:
       - uses: actions/checkout@v4
-      - run: docker build -t junction:ci .
+      # The image Render runs: no Node.js, so no local (stdio) MCP servers; remote MCP still works.
+      - name: Build the production image
+        run: docker build --build-arg WITH_MCP=0 -t reittia:ci .
+      - name: Image size
+        run: docker image ls reittia:ci --format "{{.Repository}}:{{.Tag}} {{.Size}}"
+      - name: Start it and wait for /health
+        run: |
+          docker run -d --name app -p 8001:8001 \
+            -e LLM_PROVIDER=demo -e EMBEDDING_PROVIDER=fake -e AUTH_ENABLED=false \
+            -e USER_KEYS_SECRET=ci-only-not-a-real-secret reittia:ci
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8001/health; then echo; break; fi
+            sleep 2
+          done
+          curl -fsS http://127.0.0.1:8001/health
+          curl -fsS http://127.0.0.1:8001/api/meta | python3 -c "import json,sys; m=json.load(sys.stdin); print('model:', m['model'], 'ready:', m['llm_ready']); assert m['llm_ready']"
+      - name: Memory after start (Render's free plan has 512 MB)
+        run: docker stats app --no-stream --format "{{.Name}} {{.MemUsage}}"
+      - name: Logs if anything failed
+        if: failure()
+        run: docker logs app || true

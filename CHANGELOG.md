@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased: Phase 3 starts: CI runs the Postgres tests and the production image (2026-12-10)
+
+### Fixed: two packages missing from the requirements
+- `cryptography` (encrypts users' own API keys and stored connections, `services/user_keys.py`) was installed on the development machine but listed nowhere, so a clean install, which is what CI and the Docker image do, would have broken saving your own key in production. Now in `requirements.txt` and `pyproject.toml`.
+- `psutil` (memory per stage in `scripts/measure.py`, and its test) is now in `requirements-dev.txt` and the `dev` extra.
+
+### Changed: CI (`.github/workflows/ci.yml`)
+- **Real Postgres in CI:** the backend job starts a throwaway `pgvector/pgvector:pg17` service and sets `TEST_DB_URI`, so the tests that skip on a laptop without a database (settings, upload jobs, own API keys, account deletion, the embedding cache, the connection pools) run on every push. A follow-up step fails the build if they were skipped anyway.
+- **Lint covers `scripts/`** (`measure.py`, `reindex.py`, `check_storage.py`).
+- **The image Render runs:** the Docker job builds with `WITH_MCP=0` (no Node.js; remote MCP still works), prints the image size, starts the container in production mode, waits for `/health`, checks `/api/meta` says the model is ready, and prints the container's memory. Container logs are shown when a step fails.
+- A newer push to the same branch cancels the older run (`concurrency`).
+
 ## Unreleased: Phase 2 finished: measured start-up, lazy numpy, small pools, embedding cache (2026-12-09)
 
 ### Added: `scripts/measure.py`

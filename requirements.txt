@@ -27,6 +27,9 @@ langchain-mcp-adapters==0.3.2
 mcp==1.30.0
 httpx==0.28.1
 
+# Security: users' own API keys and stored connections are encrypted with Fernet (services/user_keys.py)
+cryptography==50.0.2
+
 # Storage and documents
 psycopg[binary]==3.3.6
 psycopg-pool==3.3.3

@@ -25,6 +25,7 @@ from agentic_chatbot.components.embedding_runtime import warm_up, warmup_enabled
 from agentic_chatbot.components.llm_loader import describe_llm
 from agentic_chatbot.components.memory import MemoryLoader
 from agentic_chatbot.components.reranker import get_reranker, rerank_settings
+from agentic_chatbot.core import tracing
 from agentic_chatbot.core.context import get_request_id
 from agentic_chatbot.core.db import check_postgres
 from agentic_chatbot.core.flags import as_flag
@@ -106,6 +107,8 @@ async def lifespan(app: FastAPI):
                 await get_ingest_jobs().shutdown()
                 app.state.pipeline = None
                 await dispatcher.drain()
+                # Send the traces still queued, so the last turns before a deploy reach LangSmith.
+                await asyncio.to_thread(tracing.flush)
     finally:
         set_memory_store(None)
         await memory.close()

@@ -12,6 +12,7 @@ from agentic_chatbot.api.auth import authenticate, authenticate_if_accounts, req
 from agentic_chatbot.components.embedding_runtime import status as embedding_status
 from agentic_chatbot.components.llm_loader import describe_llm
 from agentic_chatbot.components.reranker import describe as describe_reranker
+from agentic_chatbot.core import tracing
 from agentic_chatbot.core.healthcheck import run_checks
 from agentic_chatbot.core.healthcheck import summary as health_summary
 from agentic_chatbot.core.settings import get_settings
@@ -107,6 +108,7 @@ async def meta(request: Request):
         "deep_research": web_search_available() or bool(await kb.document_names()),
         "limits": {"max_upload_mb": settings.max_upload_mb, "max_message_chars": settings.max_message_chars},
         "integrations": describe_integrations(),
+        "tracing": tracing.describe(),  # LangSmith on/off, project, sample rate (core/tracing.py)
     }
 
 

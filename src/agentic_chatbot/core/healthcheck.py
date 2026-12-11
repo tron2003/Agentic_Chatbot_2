@@ -467,10 +467,39 @@ def check_file_storage(deep: bool) -> Check:
                  required=True)
 
 
+def check_tracing(deep: bool) -> Check:
+    """LangSmith tracing (core/tracing.py); a deep check signs in once with the key."""
+    from agentic_chatbot.core import tracing
+
+    s = get_settings()
+    if (s.tracing or "off").strip().lower() != "langsmith":
+        fix = "set TRACING=langsmith and LANGSMITH_API_KEY to trace each turn" if s.is_production else None
+        return Check("Tracing", OFF, "off (TRACING)", fix=fix)
+    info = tracing.describe()
+    if not info["enabled"]:
+        return Check("Tracing", WARN, "TRACING=langsmith but no LANGSMITH_API_KEY", fix="set LANGSMITH_API_KEY")
+    rate = info["sample_rate"]
+    detail = (f"langsmith · project {info['project']} · {rate:.0%} of turns"
+              + (" · text hidden" if info["hide_content"] else ""))
+    if not deep:
+        return Check("Tracing", OK, detail)
+    started = time.monotonic()
+    try:
+        next(iter(tracing.get_client().list_projects(limit=1)), None)
+    except Exception as exc:  # noqa: BLE001
+        text = str(exc)
+        if "403" in text or "forbidden" in text.lower():
+            # A "Tracing Only" key can write traces but not read them back: the recommended kind for a server.
+            return Check("Tracing", OK, f"{detail} · write-only (Tracing Only) key · {time.monotonic() - started:.1f} s")
+        return Check("Tracing", WARN, f"{detail}: {_first_line(exc)}",
+                     fix="check LANGSMITH_API_KEY (and LANGSMITH_ENDPOINT for the EU region)")
+    return Check("Tracing", OK, f"{detail} · key accepted · {time.monotonic() - started:.1f} s")
+
+
 QUICK: list[Callable[[bool], Check]] = [
     check_config, check_docker, check_postgres, check_vector_db, check_llm_main, check_llm_router,
     check_embeddings, check_reranker, check_web_search, check_workspace, check_file_storage, check_mcp,
-    check_integrations,
+    check_integrations, check_tracing,
 ]
 
 

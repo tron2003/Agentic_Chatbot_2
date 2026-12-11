@@ -231,6 +231,16 @@ class Settings(BaseSettings):
     log_format: str = ""  # "json" | "text"; default depends on environment
     log_file: str = ""
 
+    # Tracing (core/tracing.py): one LangSmith trace per chat turn, with every node, model call, retrieval and
+    # tool inside it. Our own switch, not LANGSMITH_TRACING: that one would also trace evals, scripts and
+    # health checks once .env is loaded into the environment.
+    tracing: str = "off"                     # off | langsmith
+    langsmith_api_key: str = ""
+    langsmith_project: str = "reittia"
+    langsmith_endpoint: str = ""             # empty: US; https://eu.api.smith.langchain.com for the EU region
+    trace_sample_rate: float = 1.0           # share of turns traced, 0–1 (the free plan has 5,000 traces a month)
+    trace_hide_content: bool = False         # true: keep timings, tokens and models, drop all text
+
     @field_validator("db_uri", "vector_db_uri", "llm_provider", "allow_ui_stdio", "auth_enabled",
                      "outbound_allow_private", mode="before")
     @classmethod

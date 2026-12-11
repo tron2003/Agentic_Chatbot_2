@@ -40,9 +40,10 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from agentic_chatbot.api.auth import service_principal
 from agentic_chatbot.api.security import rate_limit
+from agentic_chatbot.core import tracing
 from agentic_chatbot.core.context import get_request_id
 from agentic_chatbot.core.settings import get_settings
-from agentic_chatbot.core.tenancy import set_principal
+from agentic_chatbot.core.tenancy import current_user_id, set_principal
 from agentic_chatbot.integrations.config import get_integrations
 from agentic_chatbot.services.chat_service import TurnError, _spawn, prepare_turn, public_error
 from agentic_chatbot.services.store import get_store
@@ -217,7 +218,9 @@ async def chat_completions(body: OAIChatRequest, request: Request):
         headers["X-Junction-Conversation"] = conversation_id
     else:
         cleanup_thread = f"oai_tmp_{uuid.uuid4().hex[:16]}"
-        events = pipeline.stream(cleanup_thread, history)
+        events = pipeline.stream(cleanup_thread, history,
+                                 trace=tracing.start_turn(conversation_id=cleanup_thread, source="openai_api",
+                                                          user_id=current_user_id()))
 
     def cleanup() -> None:
         checkpointer = getattr(pipeline, "checkpointer", None)

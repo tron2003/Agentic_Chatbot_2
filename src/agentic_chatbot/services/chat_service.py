@@ -31,6 +31,7 @@ from typing import Any
 from langchain_core.messages import HumanMessage
 
 from agentic_chatbot.components.llm_loader import describe_llm, get_llm
+from agentic_chatbot.core import tracing
 from agentic_chatbot.core.context import get_request_id
 from agentic_chatbot.core.scope import build_scope
 from agentic_chatbot.core.tenancy import current_user_id
@@ -171,6 +172,7 @@ class ChatTurn:
         self.own_keys = own_keys
         self.usage = quotas.UsageCounter()
         self._usage_recorded = False
+        self.trace: tracing.TurnTrace | None = None  # set when the turn starts, if this turn is traced
 
     def _approvals(self) -> list[dict]:
         """Decisions so far for this message: earlier ones plus the ones being resumed now."""
@@ -198,6 +200,8 @@ class ChatTurn:
             **({"served_model": acc.served_model}
                if acc.served_model and llm["main"]["model"].lower() in ROUTERS else {}),
             "request_id": get_request_id(),
+            # The LangSmith trace of this answer (core/tracing.py): search the project for this run id.
+            **({"trace_id": self.trace.run_id} if self.trace else {}),
             "source": self.source,
             **({"mode": self.mode} if self.mode != "auto" else {}),
             **({"approvals": approvals} if approvals else {}),
@@ -207,6 +211,9 @@ class ChatTurn:
 
     async def events(self) -> AsyncIterator[dict[str, Any]]:
         user_keys.set_user_keys(self.own_keys)  # before the pipeline and title tasks copy this context
+        self.trace = tracing.start_turn(conversation_id=self.conversation_id, source=self.source, mode=self.mode,
+                                        user_id=self.owner_id, resumed=self.resume is not None,
+                                        regenerated=self.message is None and self.resume is None)
         started = time.perf_counter()
         acc = _Accumulator.from_message(self.prior) if self.prior else _Accumulator()
         queue: asyncio.Queue = asyncio.Queue()
@@ -228,7 +235,7 @@ class ChatTurn:
                 async for ev in self.pipeline.stream(self.conversation_id, self.model_message, self.checkpoint_id,
                                                      mode=self.mode, user_id=self.user_id,
                                                      interactive=self.interactive, resume=self.resume, scope=scope,
-                                                     callbacks=[self.usage]):
+                                                     callbacks=[self.usage], trace=self.trace):
                     await queue.put(ev)
                 await queue.put(sentinel)
             except asyncio.CancelledError:

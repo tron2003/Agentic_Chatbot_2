@@ -9,7 +9,7 @@ import { Timeline } from './Timeline';
 import { useChat } from '@/lib/chat-store';
 import { ensureJapaneseFont } from '@/lib/fonts';
 import { ROUTE_LABEL, type Route, type UIMessage } from '@/lib/types';
-import { formatDuration } from '@/lib/utils';
+import { formatDuration, modelLine } from '@/lib/utils';
 
 export { ROUTE_VAR };
 
@@ -155,16 +155,9 @@ function AssistantMessage({ message, isLast, onRegenerate, busy }: { message: UI
             </button>
           )}
           {message.elapsedMs ? (
-            <span
-              className="ml-2 text-[12px]"
-              title={message.servedModel ? `${message.model} picked ${message.servedModel} for this answer` : undefined}
-            >
+            <span className="ml-2 text-[12px]" title={modelLine(message).title}>
               {formatDuration(message.elapsedMs)}
-              {message.servedModel
-                ? ` with ${message.servedModel} via ${message.model}`
-                : message.model
-                  ? ` with ${message.model}`
-                  : ''}
+              {modelLine(message).text}
             </span>
           ) : null}
         </div>

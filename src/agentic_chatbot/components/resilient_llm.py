@@ -271,7 +271,8 @@ class Candidate:
 class _Outcome:
     """What happened to each candidate in one call, for the log line and the final error."""
 
-    def __init__(self) -> None:
+    def __init__(self, chosen: str = "") -> None:
+        self.chosen = chosen           # the first provider in the chain: answers from any other are a fallback
         self.tried: list[str] = []
         self.skipped: list[str] = []
         self.transient = False         # this round: a temporary failure, so another round may help
@@ -349,7 +350,7 @@ class FallbackChatModel(BaseChatModel):
 
     async def _rounds(self) -> AsyncIterator[tuple[int, _Outcome]]:
         rounds = max(1, int(get_settings().llm_fallback_rounds))
-        out = _Outcome()
+        out = _Outcome(self.candidates[0].provider if self.candidates else "")
         for n in range(rounds):
             yield n, out
             if not out.transient or n == rounds - 1:
@@ -361,6 +362,7 @@ class FallbackChatModel(BaseChatModel):
                          run_manager: AsyncCallbackManagerForLLMRun | None = None, **kwargs: Any) -> ChatResult:
         call_kwargs = {**kwargs, **({"stop": stop} if stop else {})}
         timeout = _call_timeout()
+        prompts = _Prompts(messages)
         async for _, out in self._rounds():
             out.transient = False
             for c in self.candidates:
@@ -370,7 +372,8 @@ class FallbackChatModel(BaseChatModel):
                 if c.shared:
                     await budget.record(c.provider)
                 try:
-                    message = await asyncio.wait_for(c.runnable.ainvoke(messages, _QUIET, **call_kwargs), timeout)
+                    message = await asyncio.wait_for(
+                        c.runnable.ainvoke(prompts.for_candidate(c), _QUIET, **call_kwargs), timeout)
                 except asyncio.CancelledError:
                     raise
                 except LLMConfigError:
@@ -387,6 +390,7 @@ class FallbackChatModel(BaseChatModel):
                        **kwargs: Any) -> AsyncIterator[ChatGenerationChunk]:
         call_kwargs = {**kwargs, **({"stop": stop} if stop else {})}
         first_timeout = max(1.0, float(get_settings().llm_first_token_timeout_seconds))
+        prompts = _Prompts(messages)
         async for _, out in self._rounds():
             out.transient = False
             for c in self.candidates:
@@ -395,7 +399,7 @@ class FallbackChatModel(BaseChatModel):
                 out.tried.append(c.provider)
                 if c.shared:
                     await budget.record(c.provider)
-                stream = c.runnable.astream(messages, _QUIET, **call_kwargs)
+                stream = c.runnable.astream(prompts.for_candidate(c), _QUIET, **call_kwargs)
                 sent = False
                 try:
                     try:
@@ -427,14 +431,15 @@ class FallbackChatModel(BaseChatModel):
         """Synchronous calls (rare: scripts, the health check). Same order and breakers; no shared budget
         bookkeeping, which needs the event loop."""
         call_kwargs = {**kwargs, **({"stop": stop} if stop else {})}
-        out = _Outcome()
+        out = _Outcome(self.candidates[0].provider if self.candidates else "")
+        prompts = _Prompts(messages)
         for c in self.candidates:
             if breakers.wait_seconds(c.key) > 0:
                 out.skipped.append(c.provider)
                 continue
             out.tried.append(c.provider)
             try:
-                message = c.runnable.invoke(messages, _QUIET, **call_kwargs)
+                message = c.runnable.invoke(prompts.for_candidate(c), _QUIET, **call_kwargs)
             except LLMConfigError:
                 raise
             except Exception as exc:  # noqa: BLE001
@@ -484,11 +489,46 @@ def _call_timeout() -> float:
     return float(config_section("llm").get("request_timeout_seconds", 120)) + 5  # the client's own timeout first
 
 
+class _Prompts:
+    """The messages each candidate gets: the system prompt's "About you" section is written for the chosen
+    model, so a fallback provider gets it rewritten to name itself (services/identity_guard.py). Without this,
+    Groq answering for a busy OpenRouter would say it is OpenRouter's model."""
+
+    def __init__(self, messages: list[BaseMessage]) -> None:
+        self.messages = messages
+        self._chosen: Any = None
+        self._cache: dict[tuple[str, str], list[BaseMessage]] = {}
+        self._has_identity = any(
+            getattr(m, "type", "") == "system" and "About you" in str(getattr(m, "content", "")) for m in messages)
+
+    def for_candidate(self, c: Candidate) -> list[BaseMessage]:
+        if not self._has_identity:
+            return self.messages
+        key = (c.provider, c.model)
+        if key not in self._cache:
+            try:
+                from agentic_chatbot.services.identity_guard import current_facts, retarget_prompt
+
+                if self._chosen is None:
+                    self._chosen = current_facts()
+                self._cache[key] = retarget_prompt(self.messages, c.provider, c.model, chosen=self._chosen)
+            except Exception:  # noqa: BLE001 - never lose an answer over the identity line
+                logger.exception("Couldn't rewrite the identity section for %s; sending the prompt as is", c.name)
+                self._cache[key] = self.messages
+        return self._cache[key]
+
+
 def _served(c: Candidate, out: _Outcome) -> dict[str, Any]:
-    meta: dict[str, Any] = {"served_by": c.name}
-    if len(out.tried) > 1:
-        meta["fallback_from"] = out.tried[:-1]
-        logger.info("Answered by %s after %s", c.name, ", ".join(out.tried[:-1]))
+    # served_provider / served_model: the candidate's own names, which the identity guard and the UI use
+    # (a provider's "model_name" can differ in spelling, e.g. without a ":free" suffix).
+    meta: dict[str, Any] = {"served_by": c.name, "served_provider": c.provider, "served_model": c.model}
+    # A fallback is another provider standing in for the chosen one. When the chosen one answers itself, in a
+    # retry round after everyone failed ("openrouter, groq, openrouter"), it isn't.
+    before = ([] if c.provider == out.chosen else
+              list(dict.fromkeys(p for p in out.tried[:-1] if p != c.provider)))
+    if before:
+        meta["fallback_from"] = before
+        logger.info("Answered by %s after %s", c.name, ", ".join(before))
     return meta
 
 

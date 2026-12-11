@@ -16,7 +16,8 @@ The LangGraph pipeline and its streaming interface.
     {"type": "draft_reset"}                     # streamed text was agent thinking, not the answer
     {"type": "sources", "items": [...]}         # web pages or document passages used
     {"type": "answer", "content": "...", "route": "...", "served_model": "..."}  # final answer text (authoritative);
-                                                # served_model: the model that wrote it, when the provider says
+                                                # served_model: the model that wrote it, when the provider says;
+                                                # after a fallback also served_provider and fallback_from
     {"type": "approval_required", "actions": [...]}      # paused: the agent wants to run act tools
 
 A paused run is continued with ``stream(thread_id, resume={call_id: "approve" | "decline"})``.
@@ -218,9 +219,14 @@ class ChatbotPipeline:
                         msgs = update.get("messages") or []
                         if msgs and isinstance(msgs[-1], AIMessage):
                             answer = message_text(msgs[-1].content)
-                            served = (msgs[-1].response_metadata or {}).get("model_name")
+                            meta = msgs[-1].response_metadata or {}
+                            # After a fallback, the candidate's own model name; otherwise what the provider reported.
+                            served = meta.get("served_model") or meta.get("model_name")
                             tail = think.flush()
                             if tail:
                                 yield {"type": "token", "text": tail}
                             yield {"type": "answer", "content": answer, "route": route or node,
-                                   **({"served_model": served} if served else {})}
+                                   **({"served_model": served} if served else {}),
+                                   **({"served_provider": meta["served_provider"],
+                                       "fallback_from": list(meta.get("fallback_from") or [])}
+                                      if meta.get("fallback_from") and meta.get("served_provider") else {})}

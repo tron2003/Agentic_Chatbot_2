@@ -30,9 +30,49 @@ export function fromStored(m: StoredMessage): UIMessage {
     elapsedMs: meta.elapsed_ms,
     model: meta.model,
     servedModel: meta.served_model,
+    servedProvider: meta.fallback_from?.length ? meta.served_provider : undefined,
+    fallbackFrom: meta.fallback_from?.length ? meta.fallback_from : undefined,
     pendingApproval: meta.pending_approval?.actions?.length ? meta.pending_approval.actions : undefined,
     approvals: meta.approvals?.length ? meta.approvals : undefined,
   };
+}
+
+const PROVIDER_LABELS: Record<string, string> = {
+  openrouter: 'OpenRouter',
+  groq: 'Groq',
+  gemini: 'Gemini',
+  claude: 'Anthropic',
+  openai: 'OpenAI',
+  ollama: 'Ollama',
+};
+
+function providerLabel(provider: string): string {
+  return PROVIDER_LABELS[provider] ?? provider;
+}
+
+/**
+ * The line under an answer saying which model wrote it, and its tooltip.
+ * - after a fallback: " with openai/gpt-oss-120b on Groq (OpenRouter was busy)"
+ * - with a router:    " with nvidia/nemotron… via openrouter/free"
+ * - otherwise:        " with openai/gpt-oss-20b:free"
+ */
+export function modelLine(m: Pick<UIMessage, 'model' | 'servedModel' | 'servedProvider' | 'fallbackFrom'>): {
+  text: string;
+  title?: string;
+} {
+  if (m.fallbackFrom?.length && m.servedModel) {
+    const names = [...new Set(m.fallbackFrom.map(providerLabel))]; // a retry round can list a provider twice
+    const busy = names.join(' and ');
+    const by = m.servedProvider ? providerLabel(m.servedProvider) : 'another provider';
+    return {
+      text: ` with ${m.servedModel} on ${by} (${busy} ${names.length > 1 ? 'were' : 'was'} busy)`,
+      title: `${busy} couldn't answer just then, so ${by} answered instead${m.model ? ` of ${m.model}` : ''}.`,
+    };
+  }
+  if (m.servedModel) {
+    return { text: ` with ${m.servedModel} via ${m.model}`, title: `${m.model} picked ${m.servedModel} for this answer` };
+  }
+  return { text: m.model ? ` with ${m.model}` : '' };
 }
 
 /** The greeting for the time of day, in the reader's own clock. */

@@ -105,6 +105,9 @@ class _Accumulator:
         self.sources: list[dict] = []
         self.pending: list[dict] | None = None  # actions waiting for approval
         self.served_model: str | None = None  # the model a router (openrouter/free) picked for this answer
+        # After a fallback: the provider that stood in, and the ones that couldn't answer (components/resilient_llm.py)
+        self.served_provider: str | None = None
+        self.fallback_from: list[str] = []
 
     @classmethod
     def from_message(cls, message: dict) -> _Accumulator:
@@ -133,6 +136,9 @@ class _Accumulator:
             self.answer = ev.get("content") or ""
             self.route = self.route or ev.get("route")
             self.served_model = ev.get("served_model") or self.served_model
+            if ev.get("fallback_from"):
+                self.served_provider = ev.get("served_provider")
+                self.fallback_from = list(ev["fallback_from"])
         elif kind == "approval_required":
             self.pending = list(ev.get("actions") or [])
             for action in self.pending:
@@ -196,9 +202,12 @@ class ChatTurn:
             "sources": acc.sources,
             "elapsed_ms": elapsed,
             "model": llm["main"]["model"],
-            # Routers pick the model per message; keep the one that wrote this answer.
+            # Routers pick the model per message, and the fallback chain may hand it to another provider:
+            # keep the one that wrote this answer.
             **({"served_model": acc.served_model}
-               if acc.served_model and llm["main"]["model"].lower() in ROUTERS else {}),
+               if acc.served_model and (llm["main"]["model"].lower() in ROUTERS or acc.fallback_from) else {}),
+            **({"served_provider": acc.served_provider, "fallback_from": acc.fallback_from}
+               if acc.fallback_from else {}),
             "request_id": get_request_id(),
             # The LangSmith trace of this answer (core/tracing.py): search the project for this run id.
             **({"trace_id": self.trace.run_id} if self.trace else {}),

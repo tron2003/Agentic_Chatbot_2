@@ -23,6 +23,12 @@ Three layers:
    is replaced by the facts, once; the rest of the answer is kept. An opener like
    "As an AI developed by X," becomes "As Reittiä,".
 
+With the fallback chain (components/resilient_llm.py), the model that answers may
+not be the chosen one: when OpenRouter is busy, Groq or Gemini answers. Then
+``retarget_prompt()`` rewrites the "About you" section for the model about to be
+called, and the guard checks the answer against that model (``served_facts()``),
+replacing, on identity questions, a sentence that still names the chosen model.
+
 The check leaves alone what isn't the assistant speaking about itself: text in
 code, quotes and block quotes, stories, poems and role-play the user asked for,
 and names the user brought up themselves ("pretend you're Claude"), unless the
@@ -33,6 +39,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -101,6 +108,8 @@ class IdentityFacts:
             "claude": f"{self.model} from Anthropic",
             "openai": f"{self.model} from OpenAI",
             "openrouter": f"{self.model} through OpenRouter",
+            "groq": f"{self.model}, running on Groq",
+            "gemini": f"{self.model} from Google",
             "ollama": f"{self.model}, running locally with Ollama",
             "local": f"{self.model} on a local OpenAI-compatible server",
         }.get(self.provider, f"{self.model} ({self.provider})")
@@ -117,13 +126,58 @@ class IdentityFacts:
         return orgs
 
 
-def current_facts() -> IdentityFacts:
-    from agentic_chatbot.components.llm_loader import active_model
-
-    provider, model = active_model("main")
+def facts_for(provider: str, model: str) -> IdentityFacts:
+    """The facts with a given model behind the answers (a fallback provider, say)."""
     settings = get_settings()
     return IdentityFacts(name=settings.app_name, provider=provider, model=model,
                          made_by=(settings.assistant_made_by or "").strip())
+
+
+def current_facts() -> IdentityFacts:
+    """The facts for the chosen model (the first in the fallback chain): what the system prompt states."""
+    from agentic_chatbot.components.llm_loader import active_model
+
+    provider, model = active_model("main")
+    return facts_for(provider, model)
+
+
+def served_facts(response: Any) -> IdentityFacts | None:
+    """The facts for the model that actually wrote ``response``, when the fallback chain moved past the
+    chosen one (components/resilient_llm.py marks it). None when the chosen model answered."""
+    meta = getattr(response, "response_metadata", None) or {}
+    provider, model = meta.get("served_provider"), meta.get("served_model")
+    if not (meta.get("fallback_from") and provider and model):
+        return None
+    return facts_for(str(provider), str(model))
+
+
+def retarget_prompt(messages: list[Any], provider: str, model: str, *, chosen: IdentityFacts | None = None) -> list[Any]:
+    """``messages`` with the "About you" section rewritten for the model about to answer.
+
+    The prompt is built once per turn for the chosen model. When OpenRouter is busy and the fallback chain
+    hands the call to Groq or Gemini, that model would otherwise read, and repeat, that it is the chosen model.
+    Returns the same list when nothing needs to change (no identity section, or the same model)."""
+    if not messages:
+        return messages
+    first = chosen or current_facts()
+    if (first.provider, first.model) == (provider, model):
+        return messages
+    old, new = identity_section(first), identity_section(facts_for(provider, model))
+    out, changed = [], False
+    for msg in messages:
+        content = getattr(msg, "content", None)
+        if getattr(msg, "type", "") == "system" and isinstance(content, str) and old in content:
+            msg = msg.model_copy(update={"content": content.replace(old, new)})
+            changed = True
+        elif getattr(msg, "type", "") == "system" and isinstance(content, list):
+            blocks = [({**b, "text": b["text"].replace(old, new)}
+                       if isinstance(b, dict) and isinstance(b.get("text"), str) and old in b["text"] else b)
+                      for b in content]
+            if blocks != content:
+                msg = msg.model_copy(update={"content": blocks})
+                changed = True
+        out.append(msg)
+    return out if changed else messages
 
 
 def identity_section(facts: IdentityFacts | None = None) -> str:
@@ -310,12 +364,25 @@ def _sentence(text: str, start: int, end: int) -> tuple[int, int]:
     return s, e
 
 
+def _stale_mentions(text: str, stale: Sequence[str], facts: IdentityFacts) -> list[tuple[int, int, str, str]]:
+    """Mentions of a model that didn't write this answer (the chosen one, after a fallback)."""
+    own = facts.model.lower()
+    found = []
+    for model_id in {m for m in stale if m and m.lower() != own}:
+        for m in re.finditer(re.escape(model_id), text, re.IGNORECASE):
+            found.append((m.start(), m.end(), m.group(0), model_id))
+    protected = _protected(text)
+    return [c for c in found if not any(s <= c[0] < e for s, e in protected)]
+
+
 def guard_answer(answer: str, *, question: str | None = None, served: str | None = None,
-                 facts: IdentityFacts | None = None) -> GuardResult:
+                 facts: IdentityFacts | None = None, stale: Sequence[str] = ()) -> GuardResult:
     """Replace sentences where the model claims another identity. Returns the answer unchanged when there are none.
 
     ``question`` is the user's message: creative writing and names the user brought up are left alone,
-    unless the question is about the assistant itself.
+    unless the question is about the assistant itself. ``facts`` are the model that wrote the answer (by
+    default the chosen one); ``stale`` lists model ids that did NOT write it (the chosen model, after the
+    fallback chain moved on): when the user asks who the assistant is, a sentence naming one is replaced.
     """
     if not answer or not answer.strip():
         return GuardResult(answer)
@@ -330,6 +397,8 @@ def guard_answer(answer: str, *, question: str | None = None, served: str | None
 
     text, opener_claims = _replace_openers(answer, f, served, skip)
     found = [c for c in _claims(text, f, served) if not skip(c[3])]
+    if asking_who and stale:
+        found += _stale_mentions(text, stale, f)
     if not found:
         return GuardResult(text, changed=bool(opener_claims), claims=opener_claims)
     answer = text

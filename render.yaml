@@ -29,8 +29,7 @@ services:
     healthCheckPath: /health
     # Deploy main only after GitHub Actions (tests, Postgres tests, Docker smoke test) pass.
     autoDeployTrigger: checksPass
-    # Give streaming answers time to finish when a deploy replaces the instance.
-    maxShutdownDelaySeconds: 60
+    # No maxShutdownDelaySeconds: the free plan rejects it and keeps Render's default shutdown delay.
     # Changes to docs, tests and the changelog don't need a new image.
     buildFilter:
       ignoredPaths:

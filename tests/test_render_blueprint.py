@@ -59,6 +59,9 @@ def test_free_docker_web_service_with_no_render_database(service: dict):
     assert service["healthCheckPath"] == "/health"
     assert service["autoDeployTrigger"] == "checksPass"  # CI must pass before a deploy
     assert (ROOT / service["dockerfilePath"]).is_file()
+    # Render refuses the whole Blueprint on the free plan if these are set (seen on the first deploy, 11 Dec).
+    for paid_only in ("maxShutdownDelaySeconds", "preDeployCommand", "numInstances", "scaling", "disk"):
+        assert paid_only not in service, f"{paid_only} isn't supported on the free plan"
 
 
 def test_every_variable_is_read_by_the_app(env: dict[str, dict]):

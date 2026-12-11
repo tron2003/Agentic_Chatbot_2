@@ -293,8 +293,9 @@ def describe() -> dict[str, Any]:
 def flush(timeout: float = 10.0) -> None:
     """At shutdown: send what's queued, within ``timeout`` seconds, then stop LangSmith's background threads.
 
-    Render gives a replaced instance 60 s (maxShutdownDelaySeconds), so the last turns before a deploy still
-    reach LangSmith; if LangSmith is down, the wait ends after ``timeout`` and those traces are dropped."""
+    Short enough to fit inside Render's default shutdown delay (the free plan can't lengthen it), so the last
+    turns before a deploy still reach LangSmith; if LangSmith is down, the wait ends after ``timeout`` and those
+    traces are dropped."""
     with _lock:
         clients = list(_clients.values())
         _clients.clear()

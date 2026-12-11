@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased: Blueprint accepted on the free plan (2026-12-11)
+
+### Fixed
+- Render refused the Blueprint: `services[0].maxShutdownDelaySeconds: max shutdown delay is not supported for free tier services`. Removed; the free plan keeps Render's default shutdown delay, and the 10 s trace flush at shutdown fits inside it.
+- `tests/test_render_blueprint.py` now fails if the service sets a paid-only field (`maxShutdownDelaySeconds`, `preDeployCommand`, `numInstances`, `scaling`, `disk`).
+
 ## Unreleased: the assistant names the model that actually answered (2026-12-11)
 
 ### Fixed: identity after a fallback
@@ -21,7 +27,7 @@
 - Our own switch, not `LANGSMITH_TRACING`: once `.env` is loaded into the environment, that one would also trace evals, scripts and health checks. The tracer is passed only to chat turns and to stateless calls of the OpenAI-compatible API.
 - `TRACE_SAMPLE_RATE` (0–1) for the free plan's 5,000 traces a month; `TRACE_HIDE_CONTENT=true` keeps timings, token counts and model names but sends no text (the first streamed token included).
 - Privacy, always on: API keys (OpenAI/OpenRouter, Groq, Google, Supabase, Brevo, LangSmith, GitHub, Tavily), bearer tokens, passwords in connection strings, values under secret-looking keys, email addresses and card-like numbers are replaced in inputs, outputs and metadata before sending. The account id is sent as a one-way hash (`user_ref`), including inside the metadata LangGraph copies into every node.
-- A LangSmith outage costs traces, never answers: sending happens on LangSmith's background thread, a failure logs one warning, and at shutdown queued traces get at most 10 s (inside Render's 60 s shutdown delay) before the background threads stop.
+- A LangSmith outage costs traces, never answers: sending happens on LangSmith's background thread, a failure logs one warning, and at shutdown queued traces get at most 10 s (inside Render's default shutdown delay) before the background threads stop.
 - `/api/meta` reports tracing (`enabled`, `project`, `sample_rate`, `hide_content`); the health check has a Tracing line, and `--check --deep` signs in to LangSmith once with the key.
 - `render.yaml`: `TRACING=langsmith`, `LANGSMITH_API_KEY` asked for at setup, project `reittia`, every turn traced. `langsmith` pinned in `requirements.txt` (it was only installed through langchain-core).
 - Privacy page: a paragraph on the monitoring service, what is removed first, and that records are deleted after 14 days unless one is kept to investigate a problem.

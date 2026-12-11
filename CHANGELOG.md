@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased: the assistant names the model that actually answered (2026-12-11)
+
+### Fixed: identity after a fallback
+- The system prompt's "About you" section is written once per turn for the chosen model. When OpenRouter was busy and the fallback chain handed the call to Groq or Gemini, that model read, and repeated, that it was OpenRouter's model; the guardrail checked against the chosen model too, and the UI showed the chosen model under the answer.
+- `FallbackChatModel` now gives each provider its own prompt: the "About you" section is rewritten for the model about to be called (`identity_guard.retarget_prompt`, cached per provider for the call; a rewrite failure sends the prompt unchanged rather than losing the answer). The chosen model's prompt is untouched.
+- Answers record `served_provider` and `served_model` (the chain's own names) and, after a fallback, `fallback_from`. `finish_answer` checks the answer against the model that wrote it; on identity questions a sentence still naming the chosen model or its provider is replaced. Model names in ordinary answers ("gpt-oss-20b on OpenRouter is good for code") are left alone.
+- Not a fallback any more: the chosen provider answering in a retry round after everyone failed (it used to report the others as `fallback_from`). Providers are listed once each.
+- Stored answers keep `served_model`, `served_provider` and `fallback_from` after a fallback; the line under the answer reads "with openai/gpt-oss-120b on Groq (OpenRouter was busy)", with a tooltip, instead of the chosen model (`modelLine` in `frontend/src/lib/utils.ts`).
+- Identity wording for Groq ("…, running on Groq") and Gemini ("… from Google") instead of "(groq)".
+
+### Tests
+- `tests/test_fallback_identity.py` (14): the rewrite touches only the identity section, handles content blocks and is a no-op for the chosen model; streamed and non-streamed fallbacks name the stand-in; a second fallback names the third provider; a retry-round answer isn't a fallback; a rewrite bug still answers; the guard with stale names, and without them outside identity questions; `finish_answer`; a real chat turn after a fallback stores the right content and metadata. Frontend: `modelLine` and `fromStored` (4).
+
 ## Unreleased: LangSmith tracing (2026-12-11)
 
 ### Added: one trace per chat turn (`core/tracing.py`)

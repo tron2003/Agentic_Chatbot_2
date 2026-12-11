@@ -1,6 +1,32 @@
 import { describe, expect, it } from 'vitest';
 import type { StoredMessage } from './types';
-import { dateGroup, formatBytes, formatDuration, fromStored, hostname, nameFromMemories } from './utils';
+import { dateGroup, formatBytes, formatDuration, fromStored, hostname, modelLine, nameFromMemories } from './utils';
+
+describe('modelLine', () => {
+  it('names the stand-in provider after a fallback', () => {
+    const line = modelLine({
+      model: 'openai/gpt-oss-20b:free',
+      servedModel: 'openai/gpt-oss-120b',
+      servedProvider: 'groq',
+      fallbackFrom: ['openrouter'],
+    });
+    expect(line.text).toBe(' with openai/gpt-oss-120b on Groq (OpenRouter was busy)');
+    expect(line.title).toBe("OpenRouter couldn't answer just then, so Groq answered instead of openai/gpt-oss-20b:free.");
+  });
+
+  it('says "were" when two providers were busy', () => {
+    const line = modelLine({ servedModel: 'gemini-2.5-flash', servedProvider: 'gemini', fallbackFrom: ['openrouter', 'groq'] });
+    expect(line.text).toBe(' with gemini-2.5-flash on Gemini (OpenRouter and Groq were busy)');
+    const again = modelLine({ servedModel: 'm', servedProvider: 'groq', fallbackFrom: ['openrouter', 'openrouter'] });
+    expect(again.text).toBe(' with m on Groq (OpenRouter was busy)');
+  });
+
+  it('keeps the router wording and the plain model', () => {
+    expect(modelLine({ model: 'openrouter/free', servedModel: 'nvidia/x:free' }).text).toBe(' with nvidia/x:free via openrouter/free');
+    expect(modelLine({ model: 'demo' })).toEqual({ text: ' with demo' });
+    expect(modelLine({})).toEqual({ text: '' });
+  });
+});
 
 describe('fromStored', () => {
   const base: StoredMessage = {
@@ -29,6 +55,20 @@ describe('fromStored', () => {
   it('keeps the model a router picked for the answer', () => {
     const m = fromStored({ ...base, metadata: { model: 'openrouter/free', served_model: 'nvidia/nemotron-3.5-lightning:free' } });
     expect(m).toMatchObject({ model: 'openrouter/free', servedModel: 'nvidia/nemotron-3.5-lightning:free' });
+  });
+
+  it('keeps which provider stood in after a fallback', () => {
+    const m = fromStored({
+      ...base,
+      metadata: {
+        model: 'openai/gpt-oss-20b:free',
+        served_model: 'openai/gpt-oss-120b',
+        served_provider: 'groq',
+        fallback_from: ['openrouter'],
+      },
+    });
+    expect(m).toMatchObject({ servedModel: 'openai/gpt-oss-120b', servedProvider: 'groq', fallbackFrom: ['openrouter'] });
+    expect(fromStored(base).fallbackFrom).toBeUndefined();
   });
 
   it('keeps stopped and failed answers visible as such', () => {

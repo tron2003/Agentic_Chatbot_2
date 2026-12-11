@@ -50,6 +50,12 @@ function Privacy({ app, email }: { app: string; email?: string | null }) {
           to what they receive. Web search sends your search words to the search provider.
         </p>
         <p>Data is stored in the server's database and file storage. Nothing is sold or used for advertising.</p>
+        <p>
+          To find and fix problems, some conversations may be recorded in a monitoring service (LangSmith): the steps taken
+          to answer, how long each took and how many tokens it used. Keys, passwords, email addresses and card-like numbers
+          are removed first, and your account is identified only by a code that can't be turned back into it. These records
+          are deleted automatically after 14 days, unless one is kept longer to investigate a specific problem.
+        </p>
       </Section>
       <Section title="Your choices">
         <p>Download everything in your account as a file, or delete the account, in Settings → Account and usage.</p>

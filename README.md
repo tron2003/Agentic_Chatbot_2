@@ -174,6 +174,7 @@ Secrets and deployment settings go in `.env` (documented in `.env.example`). Mod
 | Deep research | `config.yaml > research` | 4 sub-questions, 2 rounds, 12 report sources |
 | Short-term memory | `config.yaml > memory` | 3,000-token window, summarise after 6,000 tokens or 24 messages |
 | Long-term memory | `LONG_TERM_MEMORY`, `MEMORY_USER_ID`, `config.yaml > memory` | on, `local`, 200 memories |
+| Tracing (LangSmith, one trace per turn, secrets and emails removed) | `TRACING=langsmith`, `LANGSMITH_API_KEY`, `LANGSMITH_PROJECT`, `TRACE_SAMPLE_RATE`, `TRACE_HIDE_CONTENT` | off, `reittia`, every turn, text sent |
 | Uploads | `MAX_UPLOAD_MB` | 25 MB per file |
 | MCP servers | `config/mcp_servers.yaml`, `ENABLE_MCP`, or the Connections panel (`config/connections.json`) | filesystem, GitHub (if `GITHUB_TOKEN`) |
 | Approvals | `TOOL_APPROVALS` (`ask`, `off`), `config.yaml > approvals`, per tool in the Connections panel | ask before act tools |

@@ -74,7 +74,7 @@ def test_each_variable_has_a_value_or_is_asked_for(env: dict[str, dict]):
 
 @pytest.mark.parametrize("secret", [
     "DB_URI", "OPENROUTER_API_KEY", "GROQ_API_KEY", "GEMINI_API_KEY", "USER_KEYS_SECRET",
-    "SUPABASE_SERVICE_KEY", "BREVO_API_KEY", "TAVILY_API_KEY",
+    "SUPABASE_SERVICE_KEY", "BREVO_API_KEY", "TAVILY_API_KEY", "LANGSMITH_API_KEY",
 ])
 def test_secrets_are_never_in_the_file(env: dict[str, dict], secret: str):
     entry = env[secret]

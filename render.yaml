@@ -130,6 +130,16 @@ services:
       - key: EMAIL_FROM_NAME
         value: Reittiä
 
+      # ── Tracing (LangSmith) ──────────────────────────────────────────────────
+      - key: TRACING
+        value: langsmith
+      - key: LANGSMITH_API_KEY
+        sync: false                # leave empty to run without traces
+      - key: LANGSMITH_PROJECT
+        value: reittia
+      - key: TRACE_SAMPLE_RATE
+        value: "1.0"               # free plan: 5,000 traces a month; lower this once traffic outgrows it
+
       # ── Limits ───────────────────────────────────────────────────────────────
       - key: RATE_LIMIT_PER_MINUTE
         value: "30"

@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased: LangSmith tracing (2026-12-11)
+
+### Added: one trace per chat turn (`core/tracing.py`)
+- With `TRACING=langsmith` and `LANGSMITH_API_KEY`, every turn becomes one LangSmith trace named `chat_turn`: recall, router, the answering node, retrieval, each model call (tokens, time, and which provider answered after a fallback), each tool call, and memory upkeep. The turns of a conversation share `thread_id`, so LangSmith shows them as one thread. Tags: `env:`, `source:` (web, openai_api, mcp), `mode:deep_research`, `resumed`, `regenerated`; metadata: request id, app version, the Render commit, the configured model.
+- Each stored answer keeps its `trace_id` (the run id), so a bad answer in the UI can be found in LangSmith.
+- Our own switch, not `LANGSMITH_TRACING`: once `.env` is loaded into the environment, that one would also trace evals, scripts and health checks. The tracer is passed only to chat turns and to stateless calls of the OpenAI-compatible API.
+- `TRACE_SAMPLE_RATE` (0–1) for the free plan's 5,000 traces a month; `TRACE_HIDE_CONTENT=true` keeps timings, token counts and model names but sends no text (the first streamed token included).
+- Privacy, always on: API keys (OpenAI/OpenRouter, Groq, Google, Supabase, Brevo, LangSmith, GitHub, Tavily), bearer tokens, passwords in connection strings, values under secret-looking keys, email addresses and card-like numbers are replaced in inputs, outputs and metadata before sending. The account id is sent as a one-way hash (`user_ref`), including inside the metadata LangGraph copies into every node.
+- A LangSmith outage costs traces, never answers: sending happens on LangSmith's background thread, a failure logs one warning, and at shutdown queued traces get at most 10 s (inside Render's 60 s shutdown delay) before the background threads stop.
+- `/api/meta` reports tracing (`enabled`, `project`, `sample_rate`, `hide_content`); the health check has a Tracing line, and `--check --deep` signs in to LangSmith once with the key.
+- `render.yaml`: `TRACING=langsmith`, `LANGSMITH_API_KEY` asked for at setup, project `reittia`, every turn traced. `langsmith` pinned in `requirements.txt` (it was only installed through langchain-core).
+- Privacy page: a paragraph on the monitoring service, what is removed first, and that records are deleted after 14 days unless one is kept to investigate a problem.
+
+### Tests
+- `tests/test_tracing.py` (33): off by default and not switched on by `LANGSMITH_TRACING`; sampling; a broken tracer never stops a turn; metadata, tags and the hashed user; every redaction rule, nested values, message objects and hide mode; the client's privacy hooks; a real chat turn is exactly one trace with every node and model call inside it, and its id is stored with the answer; the OpenAI-compatible API's stateless calls; the real tracer and client with the network down still answer, and shutdown stays bounded; `/api/meta` and the health check. `tests/conftest.py` forces tracing off for every test.
+
 ## Unreleased: Render free-plan Blueprint (2026-12-10)
 
 ### Changed: `render.yaml` rewritten for the launch stack

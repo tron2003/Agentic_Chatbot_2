@@ -32,6 +32,11 @@ os.environ.update(
         "DEMO_TOKEN_DELAY": "0",
         "LOG_LEVEL": "WARNING",
         "INTEGRATIONS_CONFIG_PATH": str(ROOT / "tests" / "_no_integrations.yaml"),
+        # Never send traces from tests (tests switch tracing on with a recording tracer instead).
+        "TRACING": "off",
+        "LANGSMITH_API_KEY": "",
+        "LANGSMITH_TRACING": "false",
+        "LANGCHAIN_TRACING_V2": "false",
     }
 )
 
@@ -62,6 +67,9 @@ def _fresh_state(tmp_path, monkeypatch):
     from agentic_chatbot.api.middleware import reset_security_headers
 
     reset_security_headers()
+    from agentic_chatbot.core import tracing
+
+    tracing.reset()
     # Never read or write the real model picker choice from tests.
     monkeypatch.setenv("MODEL_SELECTION_PATH", str(tmp_path / "model_selection.json"))
     monkeypatch.setenv("CONNECTIONS_PATH", str(tmp_path / "connections.json"))

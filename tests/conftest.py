@@ -32,6 +32,14 @@ os.environ.update(
         "DEMO_TOKEN_DELAY": "0",
         "LOG_LEVEL": "WARNING",
         "INTEGRATIONS_CONFIG_PATH": str(ROOT / "tests" / "_no_integrations.yaml"),
+        # Never send real email or touch a real bucket, whatever a developer's .env holds. Set here, before .env
+        # loads, so .env never "owns" them: owned variables are refreshed from the file, also in subprocesses
+        # such as scripts/measure.py, which then wrote to the real Supabase bucket (11 Dec).
+        "BREVO_API_KEY": "",
+        "SMTP_HOST": "",
+        "FILE_STORAGE": "local",
+        "SUPABASE_URL": "",
+        "SUPABASE_SERVICE_KEY": "",
         # Never send traces from tests (tests switch tracing on with a recording tracer instead).
         "TRACING": "off",
         "LANGSMITH_API_KEY": "",

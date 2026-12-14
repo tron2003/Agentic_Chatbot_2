@@ -21,6 +21,32 @@ def test_keyword_fallback_sends_research_requests_to_research():
     assert rn.heuristic_route("explain the difference between RAG and fine-tuning", False).route == "chat"
 
 
+@pytest.mark.parametrize("text", ["give full code", "write in latex what to add more", "make it shorter",
+                                  "now the rest", "same but as a table"])
+def test_keyword_fallback_keeps_document_follow_ups_on_documents(text):
+    """Production, 11 Dec: with the router model down, "give full code" right after a resume answer went to chat,
+    which had no resume and invented one ("Your Name", "Company Name")."""
+    assert rn.heuristic_route(text, True, [], previous_route="rag").route == "rag"
+
+
+@pytest.mark.parametrize(("text", "kb", "previous"), [
+    ("give full code", True, "chat"),     # the previous answer wasn't about documents
+    ("give full code", False, "rag"),     # nothing to search
+    ("hi dude", True, "rag"),             # not a follow-up
+    ("what is the weather in Delhi today and tomorrow and should I take an umbrella with me", True, "rag"),
+])
+def test_keyword_fallback_follow_ups_need_a_document_turn_before(text, kb, previous):
+    assert rn.heuristic_route(text, kb, [], previous_route=previous).route != "rag"
+
+
+def test_router_prompt_tells_the_model_about_document_follow_ups():
+    from agentic_chatbot.prompts.router_prompt import build_router_prompt
+
+    prompt = build_router_prompt(["resume.pdf"], [])
+    assert "follow-up that keeps working on a document" in prompt
+    assert '"give full code" (the previous answer was about the user\'s uploaded resume) -> rag' in prompt
+
+
 @pytest.mark.parametrize(
     "text",
     [VANGUARD, "research about how microplastics are very bad ?", "can you look up the population of Tokyo", "find out who won", "please look it up"],

@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased: first production bugs (2026-12-11, evening)
+
+Seen on the live site within the first hour: every turn said "Router model unavailable; keyword match", and "give full code" after a resume answer went to Chat, which had no resume and invented one ("Your Name", "Company Name").
+
+### Fixed: retired free models
+- OpenRouter stopped serving `openai/gpt-oss-20b:free` (404 "This model is unavailable for free"), the default for both routing and answering; Google's `gemini-2.5-flash-lite`, the router's Gemini fallback, answers 404 too. The router's chain had nothing left, so every turn fell to keyword routing. Answers still worked, through Groq.
+- Defaults now `nvidia/nemotron-3.5-super-vl:free` for OpenRouter (answers, tool calling and structured output, 0.7–4.5 s; chosen over the 10 other free models after testing three) and `gemini-flash-lite-latest` for the Gemini router (an alias that follows Google's current Flash-Lite, so a retirement doesn't break routing). `render.yaml` sets `OPENROUTER_MODEL` explicitly, so the next retirement is a one-line change.
+- A 404 for a retired model logs one ERROR per model naming the setting to change (`OPENROUTER_MODEL`, `GEMINI_ROUTER_MODEL`, …) instead of only a warning per call.
+
+### Fixed: a skipped provider is a fallback too
+- After the first 404, OpenRouter's breaker opens and every later call skips it rather than trying it. Skipped providers weren't counted, so Groq's answers were saved as OpenRouter's: the UI said "with openai/gpt-oss-20b:free" and the identity check used the wrong model. Providers passed over (cooling down, out of budget) now count in `fallback_from`.
+
+### Fixed: document follow-ups stay on Documents
+- Router prompt rule: a short follow-up that keeps working on a document from the conversation ("give the full code", "rewrite it in LaTeX") goes to rag, the only route that can read the document again; with an example. Checked against the live model with the real conversation: routed to rag in 2.4 s.
+- The keyword fallback does the same when the previous turn was a document answer and the message is a short follow-up.
+
+### Fixed: tests and `measure.py` could use a developer's real email and Supabase bucket
+- `.env` values are marked as owned by the file and refreshed from it, also in subprocesses. `scripts/measure.py --offline` sets `FILE_STORAGE=local`, but its child reloaded `.env` and put `supabase` back: with Supabase in a local `.env`, the measure test uploaded to the real bucket (and failed). `measure.py` now drops its own overrides from the marker; `tests/conftest.py` blanks `BREVO_API_KEY`, `SMTP_HOST`, `FILE_STORAGE`, `SUPABASE_URL` and `SUPABASE_SERVICE_KEY` before `.env` loads.
+
+### Tests
+- Skipped provider still a fallback; retired model logged once with the setting; follow-up routing (5 follow-ups to rag, 4 cases that stay off it); the router prompt rule; `measure.py`'s overrides survive the child's `.env` reload. 466 collected.
+
 ## Unreleased: Blueprint accepted on the free plan (2026-12-11)
 
 ### Fixed

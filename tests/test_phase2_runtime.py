@@ -248,6 +248,34 @@ def test_measure_script_reports_every_stage(tmp_path):
     assert "pandas" not in data["startup"]["loaded"] and "pandas" in data["first_use"]["loaded"]
 
 
+def test_measure_overrides_win_over_dotenv_in_the_child(monkeypatch):
+    """The child reloads .env and refreshes the variables marked as coming from it: the profile's own values
+    (FILE_STORAGE=local for the offline run) must not be in that mark, or a developer's .env undoes them."""
+    import importlib.util
+
+    from agentic_chatbot.core import settings as s
+
+    spec = importlib.util.spec_from_file_location("measure_script", ROOT / "scripts" / "measure.py")
+    measure = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(measure)
+    assert measure._OWNED_ENV == s._OWNED_ENV
+
+    seen: dict = {}
+
+    def fake_run(cmd, env=None, **kwargs):
+        seen.update(env)
+        raise SystemExit("stop after capturing the environment")
+
+    monkeypatch.setenv(s._OWNED_ENV, "FILE_STORAGE,SUPABASE_URL,OPENROUTER_API_KEY")
+    monkeypatch.setattr(measure.subprocess, "run", fake_run)
+    with pytest.raises(SystemExit):
+        measure.run_local(1, "offline")
+    assert seen["FILE_STORAGE"] == "local"
+    owned = seen[s._OWNED_ENV].split(",")
+    assert "FILE_STORAGE" not in owned
+    assert "SUPABASE_URL" in owned and "OPENROUTER_API_KEY" in owned  # untouched keys still refresh from .env
+
+
 # --- real Postgres (TEST_DB_URI) --------------------------------------------------------------------------
 
 TEST_DB_URI = os.environ.get("TEST_DB_URI", "")

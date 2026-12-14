@@ -166,6 +166,31 @@ def test_the_chosen_provider_answering_in_a_retry_round_is_not_a_fallback(monkey
     assert "fallback_from" not in msg.response_metadata
 
 
+def test_a_skipped_chosen_provider_still_counts_as_a_fallback():
+    """Production, 11 Dec: the first call got a 404 and opened OpenRouter's breaker; every later call SKIPPED
+    OpenRouter instead of trying it, so the answer looked like OpenRouter's and the UI named the wrong model."""
+    model = chain((CHOSEN, Echo(errors=[HTTPErr(404, "model not found")])), (GROQ, Echo()))
+    first = asyncio.run(model.ainvoke(prompt()))
+    assert first.response_metadata["fallback_from"] == ["openrouter"]
+    second = asyncio.run(model.ainvoke(prompt()))  # OpenRouter is cooling down now: skipped, not tried
+    assert second.response_metadata["served_provider"] == "groq"
+    assert second.response_metadata["fallback_from"] == ["openrouter"]
+    assert "running on Groq" in second.content
+
+
+def test_a_retired_model_is_logged_once_with_the_setting_to_change(caplog):
+    resilient_llm._retired_logged.clear()
+    retired = HTTPErr(404, "This model is unavailable for free. The paid version is available now")
+    model = chain((CHOSEN, Echo(errors=[retired, retired])), (GROQ, Echo()))
+    with caplog.at_level("ERROR", logger="agentic_chatbot.components.resilient_llm"):
+        asyncio.run(model.ainvoke(prompt()))
+        resilient_llm.breakers.reset()
+        asyncio.run(model.ainvoke(prompt()))
+    errors = [r.getMessage() for r in caplog.records if "no longer serves" in r.getMessage()]
+    assert len(errors) == 1
+    assert "openai/gpt-oss-20b:free" in errors[0] and "OPENROUTER_MODEL" in errors[0]
+
+
 def test_a_rewrite_failure_still_answers(monkeypatch):
     def broken(*args, **kwargs):
         raise RuntimeError("bug")

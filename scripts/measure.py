@@ -38,6 +38,9 @@ from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
+# core/settings.py's marker of which variables came from .env. Not imported: importing the app here would
+# distort the start-up being measured (tests/test_phase2_runtime.py checks the two names match).
+_OWNED_ENV = "JUNCTION_DOTENV_KEYS"
 sys.path.insert(0, str(ROOT / "src"))
 
 HEAVY = (
@@ -125,7 +128,12 @@ def run_local(runs: int, profile: str) -> dict[str, Any]:
     results = []
     for i in range(runs):
         env = {**os.environ, "PYTHONPATH": str(ROOT / "src")}
-        env.update({"offline": OFFLINE_ENV, "render": RENDER_ENV}.get(profile, {}))
+        overrides = {"offline": OFFLINE_ENV, "render": RENDER_ENV}.get(profile, {})
+        env.update(overrides)
+        # The child reloads .env, and refreshes every variable marked as coming from it (core/settings.py), which
+        # would undo these overrides: with FILE_STORAGE=supabase in .env, the offline run used the real bucket.
+        owned = [k for k in env.get(_OWNED_ENV, "").split(",") if k and k not in overrides]
+        env[_OWNED_ENV] = ",".join(owned)
         with tempfile.TemporaryDirectory(prefix="reittia-measure-") as ws:
             proc = subprocess.run([sys.executable, str(Path(__file__).resolve()), "--child", ws], env=env, cwd=ROOT,
                                   capture_output=True, text=True, encoding="utf-8", errors="replace")

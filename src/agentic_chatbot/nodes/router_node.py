@@ -46,7 +46,8 @@ ROUTE_LABELS = {"chat": "Chat", "rag": "Documents", "agent": "Deep research"}
 _ROUTE_WORD = re.compile(r"\b(chat|rag|agent)\b", re.I)
 
 
-def heuristic_route(text: str, kb_available: bool, documents: list[dict] | None = None) -> Router:
+def heuristic_route(text: str, kb_available: bool, documents: list[dict] | None = None,
+                    previous_route: str | None = None) -> Router:
     """Used when the model can't produce a routing decision at all."""
     if kb_available and _DOC_HINT.search(text):
         return Router(route="rag", reason="Mentions the user's documents.")
@@ -54,7 +55,21 @@ def heuristic_route(text: str, kb_available: bool, documents: list[dict] | None 
         return Router(route="rag", reason=f"Mentions {found[0][0]}, which is in {found[0][1]}.")
     if _AGENT_HINT.search(text):
         return Router(route="agent", reason="Looks time-sensitive, asks for research, or needs a tool.")
+    if kb_available and previous_route == "rag" and _is_follow_up(text):
+        return Router(route="rag", reason="Continues the conversation about your documents.")
     return Router(route="chat", reason="General conversation.")
+
+
+# "give full code", "rewrite it in LaTeX", "make it shorter": short, and pointing back at what was just discussed.
+_FOLLOW_UP = re.compile(
+    r"\b(it|this|that|them|these|those|full|whole|complete|rest|more|again|same|also|above|previous|"
+    r"rewrite|redo|shorter|longer|expand|continue|latex|markdown|table|format|version|code)\b",
+    re.I,
+)
+
+
+def _is_follow_up(text: str) -> bool:
+    return len(text.split()) <= 12 and bool(_FOLLOW_UP.search(text))
 
 
 def apply_document_intent(decision: Router, text: str, documents: list[dict]) -> Router:
@@ -149,7 +164,7 @@ async def router_node(state: Chatbot, config: RunnableConfig) -> dict:
                 raise
             except Exception as exc2:
                 logger.warning("Router model failed again (%s: %s); using keyword routing", type(exc2).__name__, exc2)
-                fallback = heuristic_route(question, kb_available, records)
+                fallback = heuristic_route(question, kb_available, records, previous_route=state.route)
                 decision = Router(route=fallback.route, reason=f"Router model unavailable; keyword match: {fallback.reason}")
 
         decision = apply_document_intent(decision, question, records)

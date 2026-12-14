@@ -32,9 +32,12 @@ Rules
 2. Current events, sports, prices, company holdings or anything time-sensitive -> agent.
 3. Questions that reference "my document", "the paper", "the PDF", "the file I uploaded", or that mention a term listed
    for a document above -> rag.
-4. If the knowledge base is empty, never choose rag.
-5. When unsure between chat and agent, choose agent.
-6. Otherwise -> chat.
+4. A short follow-up that keeps working on a document from the recent conversation ("give the full code", "rewrite it
+   in LaTeX", "make it shorter", "add the rest") -> rag. Only rag can read the document again; chat would have to
+   invent its contents.
+5. If the knowledge base is empty, never choose rag.
+6. When unsure between chat and agent, choose agent.
+7. Otherwise -> chat.
 
 Examples
 --------
@@ -44,6 +47,7 @@ Examples
 "who is the CEO of Vanguard?" -> agent
 "how are microplastics harmful? research it" -> agent
 "what is the maximum Acme message size?" (a document above mentions Acme) -> rag
+"give full code" (the previous answer was about the user's uploaded resume) -> rag
 
 Return the route and a one-sentence reason."""
 

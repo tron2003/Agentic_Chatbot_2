@@ -24,7 +24,10 @@ llm:
     temperature: 0.3
 
   openrouter:
-    model_name: ${OPENROUTER_MODEL:-openai/gpt-oss-20b:free}
+    # Free models come and go: openai/gpt-oss-20b:free started answering 404 "unavailable for free" in Dec 2026.
+    # Checked 11 Dec 2026: answers, tool calling and structured output all work, 0.7–4.5 s.
+    # See what's free today: https://openrouter.ai/api/v1/models (ids ending in ":free").
+    model_name: ${OPENROUTER_MODEL:-nvidia/nemotron-3.5-super-vl:free}
     base_url: https://openrouter.ai/api/v1
     api_key: ${OPENROUTER_API_KEY}
     temperature: 0.3
@@ -41,7 +44,9 @@ llm:
 
   gemini:
     model_name: ${GEMINI_MODEL:-gemini-2.5-flash}
-    router_model_name: ${GEMINI_ROUTER_MODEL:-gemini-2.5-flash-lite}
+    # gemini-2.5-flash-lite answers 404 (Dec 2026). The "-latest" alias follows Google's current Flash-Lite, so a
+    # retirement doesn't break routing; the price is that the model can change under us (checked 11 Dec: 1–2 s).
+    router_model_name: ${GEMINI_ROUTER_MODEL:-gemini-flash-lite-latest}
     base_url: https://generativelanguage.googleapis.com/v1beta/openai/
     api_key: ${GEMINI_API_KEY}
     temperature: 0.3

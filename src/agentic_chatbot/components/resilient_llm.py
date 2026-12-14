@@ -275,6 +275,7 @@ class _Outcome:
         self.chosen = chosen           # the first provider in the chain: answers from any other are a fallback
         self.tried: list[str] = []
         self.skipped: list[str] = []
+        self.passed_over: list[str] = []  # providers not asked because they're cooling down or out of budget
         self.transient = False         # this round: a temporary failure, so another round may help
         self.provider_problem = False  # any round: a provider (not the request) failed
         self.budget_out = False
@@ -313,11 +314,13 @@ class FallbackChatModel(BaseChatModel):
         if breakers.wait_seconds(c.key) > 0:
             kind = breakers.last_kind(c.key)
             out.skipped.append(f"{c.provider} (cooling down after {kind or 'errors'})")
+            out.passed_over.append(c.provider)
             out.reasons.append((c, kind))
             out.provider_problem = True
             return False
         if c.shared and not await budget.allow(c.provider):
             out.skipped.append(f"{c.provider} (daily budget used)")
+            out.passed_over.append(c.provider)
             out.budget_out = True
             return False
         return True
@@ -330,6 +333,8 @@ class FallbackChatModel(BaseChatModel):
         out.provider_problem = out.provider_problem or kind in PROVIDER_PROBLEMS
         out.reasons.append((c, kind))
         logger.warning("Model call failed on %s (%s): %s", c.name, kind, str(exc)[:200])
+        if kind == "missing_model" and c.shared:
+            _retired_model(c, exc)
 
     def _give_up(self, out: _Outcome) -> BaseException:
         logger.error("No model could answer: %s", out.summary())
@@ -489,6 +494,23 @@ def _call_timeout() -> float:
     return float(config_section("llm").get("request_timeout_seconds", 120)) + 5  # the client's own timeout first
 
 
+_MODEL_SETTING = {"openrouter": "OPENROUTER_MODEL", "groq": "GROQ_MODEL / GROQ_ROUTER_MODEL",
+                  "gemini": "GEMINI_MODEL / GEMINI_ROUTER_MODEL", "claude": "CLAUDE_MODEL", "openai": "OPENAI_MODEL"}
+_retired_logged: set[str] = set()
+
+
+def _retired_model(c: Candidate, exc: BaseException) -> None:
+    """A model the provider no longer serves (free models get retired) won't come back by waiting: say so loudly,
+    once per model, with the setting to change. The chain keeps answering through the next provider meanwhile."""
+    if c.key in _retired_logged:
+        return
+    _retired_logged.add(c.key)
+    logger.error("%s no longer serves the model %r (%s). Answers come from the fallback providers until it's "
+                 "changed: set %s (Render: Environment, or OPENROUTER_MODEL in render.yaml) or pick another model "
+                 "in Settings → Model.", c.provider, c.model, str(exc).splitlines()[0][:200],
+                 _MODEL_SETTING.get(c.provider, f"{c.provider.upper()}_MODEL"))
+
+
 class _Prompts:
     """The messages each candidate gets: the system prompt's "About you" section is written for the chosen
     model, so a fallback provider gets it rewritten to name itself (services/identity_guard.py). Without this,
@@ -522,10 +544,11 @@ def _served(c: Candidate, out: _Outcome) -> dict[str, Any]:
     # served_provider / served_model: the candidate's own names, which the identity guard and the UI use
     # (a provider's "model_name" can differ in spelling, e.g. without a ":free" suffix).
     meta: dict[str, Any] = {"served_by": c.name, "served_provider": c.provider, "served_model": c.model}
-    # A fallback is another provider standing in for the chosen one. When the chosen one answers itself, in a
-    # retry round after everyone failed ("openrouter, groq, openrouter"), it isn't.
+    # A fallback is another provider standing in for the chosen one, whether the chosen one failed just now or
+    # was skipped while its breaker cools down (after the first 404 every later call skips it). When the chosen
+    # one answers itself, in a retry round after everyone failed ("openrouter, groq, openrouter"), it isn't.
     before = ([] if c.provider == out.chosen else
-              list(dict.fromkeys(p for p in out.tried[:-1] if p != c.provider)))
+              list(dict.fromkeys(p for p in [*out.passed_over, *out.tried[:-1]] if p != c.provider)))
     if before:
         meta["fallback_from"] = before
         logger.info("Answered by %s after %s", c.name, ", ".join(before))

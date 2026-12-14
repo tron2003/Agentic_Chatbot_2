@@ -69,6 +69,9 @@ services:
       # ── Models: OpenRouter, then Groq, then Gemini ────────────────────────────
       - key: LLM_PROVIDER
         value: openrouter
+      # Free OpenRouter models get retired (openai/gpt-oss-20b:free did in Dec 2026): change it here when that happens.
+      - key: OPENROUTER_MODEL
+        value: nvidia/nemotron-3.5-super-vl:free
       - key: OPENROUTER_API_KEY
         sync: false                # after the one-time $10 top-up: 1,000 free-model requests a day
       - key: GROQ_API_KEY

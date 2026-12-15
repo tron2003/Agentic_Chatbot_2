@@ -109,7 +109,7 @@ async def upload_documents(files: list[UploadFile] = File(...),
             record = await kb.ingest_file(tmp, name, size, project_id=project_id)
             chunks += record["chunks"]
             doc = await get_store().get_document(record["id"])
-            results.append(UploadResult(name=name, status="ok", document=doc))
+            results.append(UploadResult(name=name, status="ok", document=doc, warning=record.get("safety_warning")))
         except ValueError as exc:
             results.append(UploadResult(name=name, status="error", error=f"{name} is {exc}."))
         except CustomException as exc:

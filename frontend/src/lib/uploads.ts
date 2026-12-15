@@ -144,7 +144,7 @@ export async function uploadWithProgress(names: string[], deps: UploadDeps): Pro
   const results = jobs.map((j) => {
     const cur = latest.get(j.id)!;
     return cur.status === 'done'
-      ? { name: cur.name, status: 'ok' as const, document: cur.document ?? null }
+      ? { name: cur.name, status: 'ok' as const, document: cur.document ?? null, ...(cur.warning ? { warning: cur.warning } : {}) }
       : { name: cur.name, status: 'error' as const, error: cur.error ?? `Couldn't add ${cur.name}.` };
   });
   return {

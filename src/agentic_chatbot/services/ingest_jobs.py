@@ -52,6 +52,7 @@ class IngestJob:
     done: int = 0                 # passages embedded so far
     total: int = 0                # passages in the file (known once it's parsed)
     error: str | None = None
+    warning: str | None = None    # added, but the file looks like it carries injected instructions
     document: dict[str, Any] | None = None
     owner_id: str = field(default_factory=current_user_id)  # only its owner can see the job
     created_at: float = field(default_factory=time.time)
@@ -213,6 +214,7 @@ class IngestJobs:
                 record = await get_knowledge_base().ingest_file(path, job.name, job.size_bytes,
                                                                 project_id=job.project_id, progress=progress)
                 job.document = await get_store().get_document(record["id"])
+                job.warning = record.get("safety_warning")
                 job.done = job.total = record["chunks"]
                 job.status = "done"
         except CustomException as exc:

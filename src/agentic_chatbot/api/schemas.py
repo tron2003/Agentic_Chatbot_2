@@ -166,6 +166,7 @@ class UploadResult(BaseModel):
     status: str  # ok | error
     document: DocumentOut | None = None
     error: str | None = None
+    warning: str | None = None  # added, but it looks like it carries injected instructions
 
 
 class UploadResponse(BaseModel):
@@ -184,6 +185,7 @@ class IngestJobOut(BaseModel):
     total: int = 0       # passages in the file, once parsed
     percent: int = 0
     error: str | None = None
+    warning: str | None = None  # added, but it looks like it carries injected instructions
     document: DocumentOut | None = None
     created_at: float
     updated_at: float

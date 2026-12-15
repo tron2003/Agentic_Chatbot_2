@@ -39,6 +39,7 @@ from agentic_chatbot.services.doc_keywords import KEYWORDS_VERSION, extract_keyw
 from agentic_chatbot.services.file_storage import StorageError
 from agentic_chatbot.services.spreadsheets import is_spreadsheet, remove_copies, save_copy, warm_cache
 from agentic_chatbot.services.store import get_store
+from agentic_chatbot.services.untrusted import screen_chunks
 from agentic_chatbot.utils.document_loader import DocumentLoader
 from agentic_chatbot.utils.file_sniff import sniff_problem
 
@@ -143,6 +144,8 @@ class KnowledgeBase:
                 public_message=f"{display_name} has no extractable text (scanned PDFs need OCR first).",
             )
 
+        warning = screen_chunks(chunks, display_name)
+
         doc_id = uuid.uuid4().hex[:12]
         ids = [f"{doc_id}:{i}" for i in range(len(chunks))]
         for i, chunk in enumerate(chunks):
@@ -175,7 +178,8 @@ class KnowledgeBase:
         self._invalidate()
         emit_event("document.ingested", {k: v for k, v in record.items() if k != "chunk_ids"})
         logger.info("Ingested document", extra={"doc_id": doc_id, "chunks": len(chunks)})
-        return record
+        # Not stored with the document (it's checked again every time a passage is used); shown once, at upload.
+        return {**record, "safety_warning": warning}
 
     async def _index(self, chunks: list[Document], ids: list[str], display_name: str, report: Progress) -> None:
         """Embed and store the passages in batches, with a time limit per batch and progress after each."""

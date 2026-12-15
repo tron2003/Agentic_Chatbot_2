@@ -152,6 +152,8 @@ export interface UploadJob {
   total: number;
   percent: number;
   error?: string | null;
+  /** Added, but the file looks like it carries injected instructions. */
+  warning?: string | null;
   document?: DocumentInfo | null;
   created_at: number;
   updated_at: number;
@@ -163,7 +165,13 @@ export interface UploadJobsResponse {
 }
 
 export interface UploadResponse {
-  results: { name: string; status: 'ok' | 'error'; document?: DocumentInfo | null; error?: string | null }[];
+  results: {
+    name: string;
+    status: 'ok' | 'error';
+    document?: DocumentInfo | null;
+    error?: string | null;
+    warning?: string | null;
+  }[];
   documents_added: number;
   chunks_added: number;
 }

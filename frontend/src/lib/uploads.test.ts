@@ -33,6 +33,18 @@ describe('uploadWithProgress', () => {
     expect(res.results[1]).toEqual({ name: 'b.pdf', status: 'error', error: 'No text' });
   });
 
+  it('passes on the warning for a file that looks like it carries injected instructions', async () => {
+    const warning = 'notes.md tells the model to ignore its instructions (1 of 3 passages).';
+    const res = await uploadWithProgress(['notes.md'], {
+      start: async () => ({ jobs: [job('a', { status: 'done', percent: 100, warning })], missing: [] }),
+      poll: async () => ({ jobs: [], missing: [] }),
+      sendTimeoutMs: 1000,
+      ...clock(),
+    });
+    expect(res.results[0]).toMatchObject({ status: 'ok', warning });
+    expect(res.documents_added).toBe(1); // a warning never stops the upload
+  });
+
   it('gives up on a job that stops changing', async () => {
     const res = await uploadWithProgress(['a.pdf'], {
       start: async () => ({ jobs: [job('a', { status: 'embedding', done: 1, total: 9 })], missing: [] }),

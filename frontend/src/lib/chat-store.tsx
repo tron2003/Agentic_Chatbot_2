@@ -650,6 +650,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
           toast(`Added ${res.documents_added} ${res.documents_added === 1 ? 'document' : 'documents'} to your library.`, 'success');
         }
         failed.forEach((f) => toast(f.error || `Couldn't add ${f.name}.`, 'error'));
+        // Added, but it looks like it carries instructions for the assistant (prompt injection): say so once.
+        res.results.forEach((r) => r.warning && toast(r.warning, 'info'));
         return res;
       } catch (err) {
         handleError(err, "Couldn't upload the files.");

@@ -35,9 +35,10 @@ from agentic_chatbot.exception.exception import LLMConfigError
 from agentic_chatbot.logging.logging_utils import ExecutionTimer
 from agentic_chatbot.nodes.answer_guard import finish_answer
 from agentic_chatbot.nodes.events import emit, step
-from agentic_chatbot.prompts.research_prompt import PLAN_PROMPT, REFLECT_PROMPT, WRITE_PROMPT, today
+from agentic_chatbot.prompts.research_prompt import NO_SOURCES, PLAN_PROMPT, REFLECT_PROMPT, WRITE_PROMPT, today
 from agentic_chatbot.services.knowledge_base import get_knowledge_base
 from agentic_chatbot.services.spreadsheets import mentions_sheets, sheets_available
+from agentic_chatbot.services.untrusted import TRUST_SECTION, fence, report, with_data
 from agentic_chatbot.tools.web_tool import PROVIDER_LABELS, search_results, web_search_available
 from agentic_chatbot.utils.message_builder import context_window, latest_user_text, message_text, strip_think, transcript
 from agentic_chatbot.utils.structured import structured_invoke
@@ -258,7 +259,7 @@ async def research_review(state: Chatbot, config: RunnableConfig) -> dict:
         today=today(),
         question=latest_user_text(state.messages),
         covered="\n".join(f"- {q['question']} (query: {q['query']})" for q in state.research_questions),
-        findings=_findings(state.research_notes)[:9000],
+        findings=fence(_findings(state.research_notes)[:9000], "search results", kind="web").text,
         count=count,
     )
     try:
@@ -297,11 +298,13 @@ def _candidates(notes: list[dict]) -> list[tuple[dict, dict, str]]:
 
 
 def number_sources(notes: list[dict], max_sources: int | None = None,
-                   budget_chars: int | None = None) -> tuple[list[dict], str]:
+                   budget_chars: int | None = None, flagged: list | None = None) -> tuple[list[dict], str]:
     """Number distinct sources across all notes: (sources for the UI, text block for the writer).
 
     At most ``max_sources`` are kept, and their text is trimmed to share
     ``budget_chars``, so the writer's prompt fits a small model's context window.
+    Each source is fenced as untrusted data, its title and address included (they come from the web too);
+    sources that look like an injection attempt are added to ``flagged``.
     """
     cfg = _cfg()
     max_sources = int(max_sources or cfg.get("max_report_sources", 16))
@@ -326,12 +329,16 @@ def number_sources(notes: list[dict], max_sources: int | None = None,
         if kind == "web":
             sources.append({"kind": "web", "index": idx, "title": item.get("title") or item["url"], "url": item["url"],
                             "snippet": text[:280]})
-            blocks.append(f"[{idx}] {item.get('title', '')}\nURL: {item['url']}\nFor: {note['question']}\n{text}")
+            wrapped = fence(f"Title: {item.get('title', '')}\nURL: {item['url']}\n\n{text}", item["url"], kind="web")
+            blocks.append(f"[{idx}] Web page, found for: {note['question']}\n{wrapped.text}")
         else:
             where = f"{item.get('title')}, page {item['page']}" if item.get("page") else item.get("title")
             sources.append({"kind": "doc", "index": idx, "title": item.get("title"), "page": item.get("page"),
                             "snippet": text[:280]})
-            blocks.append(f"[{idx}] Uploaded document: {where} (cite as [{idx}] without a link)\n{text}")
+            wrapped = fence(text, str(where), kind="document")
+            blocks.append(f"[{idx}] Uploaded document: {where} (cite as [{idx}] without a link)\n{wrapped.text}")
+        if flagged is not None and wrapped.scan.suspicious:
+            flagged.append(wrapped)
     return sources, "\n\n".join(blocks)
 
 
@@ -377,18 +384,19 @@ async def research_write(state: Chatbot, config: RunnableConfig) -> dict:
         for attempt in range(2):
             if attempt:  # the retry: half the sources (at least 2), a third of the text
                 limit, chars = max(2, len(sources) // 2), budget // 3
-            sources, block = number_sources(state.research_notes, limit, chars)
+            flagged: list = []
+            sources, block = number_sources(state.research_notes, limit, chars, flagged=flagged)
+            if attempt == 0:
+                report(flagged, step_id="safety-research")
             step("thinking", "Writing the report" if attempt == 0 else "Writing the report again, with fewer sources",
                  f"{len(sources)} sources from {searches} searches", step_id="research-write", status="running")
             if sources:
                 emit({"type": "sources", "items": sources})
-            system = WRITE_PROMPT.format(
-                today=today(),
-                user_context=user_context,
-                question=question,
-                sources=block or "(No sources were found. Say so plainly, then give what you know and mark it as unverified.)",
-            )
-            messages = [SystemMessage(content=system), *context_window(state.messages, max_tokens=1200)]
+            system = WRITE_PROMPT.format(today=today(), user_context=user_context, question=question,
+                                         trust=TRUST_SECTION)
+            # The sources go into the user turn, fenced as data (services/untrusted.py), not into the system prompt.
+            data = "Sources:\n\n" + (block or NO_SOURCES)
+            messages = [SystemMessage(content=system), *with_data(context_window(state.messages, max_tokens=1200), data)]
             response = await get_llm("main").ainvoke(messages, config=config)
             answer, response_id = strip_think(message_text(response.content)), response.id
             if answer:

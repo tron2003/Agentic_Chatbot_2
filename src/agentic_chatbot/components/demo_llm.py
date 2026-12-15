@@ -23,6 +23,8 @@ from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage, Huma
 from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResult
 from langchain_core.utils.function_calling import convert_to_openai_tool
 
+from agentic_chatbot.services.untrusted import QUESTION_HEADER, unfence
+
 _MATH = re.compile(r"(\d[\d\s.,]*\s*[-+*/x×^%]\s*[\d\s.,()+\-*/x×^%]+)")
 _CURRENT = re.compile(r"\b(latest|today|news|current|now|this week|price|score|release|202\d)\b", re.I)
 _DOCS = re.compile(r"\b(document|pdf|paper|file|uploaded|knowledge base|report)\b", re.I)
@@ -52,7 +54,9 @@ class DemoChatModel(BaseChatModel):
     def _respond(self, messages: list[BaseMessage]) -> AIMessage:
         system = next((_text(m) for m in messages if isinstance(m, SystemMessage)), "")
         human = next((_text(m) for m in reversed(messages) if isinstance(m, HumanMessage)), "")
-        question = human.split("Latest user message:")[-1].strip()
+        # Outside material (passages, sources) arrives in the user turn before "My question:" (services/untrusted.py).
+        material, _, asked = human.rpartition(QUESTION_HEADER)
+        question = (asked if material else human).split("Latest user message:")[-1].strip()
 
         if "Router" in self.bound_tools:
             agents = re.findall(r"the external agent ([\w-]+) to do", system)
@@ -103,7 +107,7 @@ class DemoChatModel(BaseChatModel):
             ])
 
         if "research analyst" in system:
-            cited = re.findall(r"^\[(\d+)\] (.+)\nURL: (\S+)", system, re.M)
+            cited = re.findall(r"^\[(\d+)\] Web page[^\n]*\n<untrusted[^>]*>\nTitle: (.*)\nURL: (\S+)", material, re.M)
             if not cited:
                 return AIMessage(content=_demo("## Research report\n\nNo sources were found, so nothing could be verified."))
             bullets = "\n".join(f"- {title} [{n}]({url})" for n, title, url in cited[:6])
@@ -138,8 +142,8 @@ class DemoChatModel(BaseChatModel):
                 return AIMessage(content=call[2], tool_calls=[{"name": call[0], "args": call[1], "id": _id()}])
             return AIMessage(content=_agent_answer(question, messages))
 
-        if "knowledge base passages" in system:
-            cited = re.findall(r"^\[(\d+)\] \(source: ([^,)]+)", system, re.M)
+        if "passages from the user's own documents" in system:
+            cited = re.findall(r"^\[(\d+)\] \(source: ([^,)]+)", material, re.M)
             if not cited:
                 return AIMessage(content=_demo(f"I searched your documents for **{question}** but found no relevant passages."))
             bullets = "\n".join(f"- Passage [{n}] comes from *{name}*." for n, name in cited[:4])
@@ -218,7 +222,7 @@ def _agent_answer(question: str, messages: list[BaseMessage]) -> str:
     results = [m for m in messages if isinstance(m, ToolMessage)]
     if not results:
         return _demo(f"I couldn't find a tool that fits **{question}**, so this is as far as demo mode goes.")
-    lines = "\n".join(f"- `{m.name or 'tool'}` returned: {_text(m)[:220].strip()}" for m in results)
+    lines = "\n".join(f"- `{m.name or 'tool'}` returned: {unfence(_text(m))[:220].strip()}" for m in results)
     return _demo(
         f"Here's what the tools returned for **{question}**:\n\n{lines}\n\n"
         "With a real model connected, I'd turn these results into a sourced answer."

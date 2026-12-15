@@ -106,7 +106,7 @@ def test_every_route_prompt_has_the_section():
     from agentic_chatbot.prompts.prompt import build_chat_prompt
     from agentic_chatbot.prompts.rag_prompt import build_rag_prompt
 
-    for prompt in (build_chat_prompt(None), build_rag_prompt("", None)):
+    for prompt in (build_chat_prompt(None), build_rag_prompt(None)):
         assert "Your name is Reittiä" in prompt and "the offline demo model" in prompt
     assert build_chat_prompt(None).startswith("You are Reittiä")
     import inspect

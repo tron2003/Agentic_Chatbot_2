@@ -34,9 +34,10 @@ def memory_sections(summary: str | None, user_memories: str | None) -> str:
     """Who the assistant is (services/identity_guard.py), project instructions, long-term memory
     (facts about the user) and short-term summary (earlier in this chat)."""
     from agentic_chatbot.services.identity_guard import identity_section
+    from agentic_chatbot.services.untrusted import TRUST_SECTION
 
     about = user_memories or "Nothing yet."
-    return identity_section() + project_section() + (
+    return identity_section() + TRUST_SECTION + project_section() + (
         "\nWhat you know about the user (long-term memory, from earlier conversations)\n"
         f"{about}\n"
         "Use these when relevant; don't recite them unprompted.\n"

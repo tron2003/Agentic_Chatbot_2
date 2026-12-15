@@ -17,8 +17,9 @@ from agentic_chatbot.exception.exception import VectorStoreException
 from agentic_chatbot.logging.logging_utils import ExecutionTimer
 from agentic_chatbot.nodes.answer_guard import finish_answer
 from agentic_chatbot.nodes.events import emit, step
-from agentic_chatbot.prompts.rag_prompt import build_rag_prompt
+from agentic_chatbot.prompts.rag_prompt import build_rag_prompt, passages_block
 from agentic_chatbot.services.retrieval import retrieve
+from agentic_chatbot.services.untrusted import report, with_data
 from agentic_chatbot.utils.message_builder import context_window, latest_user_text, message_text, strip_think
 
 logger = logging.getLogger(__name__)
@@ -43,12 +44,10 @@ async def rag_node(state: Chatbot, config: RunnableConfig) -> dict:
             step("retrieval", "Document search failed", exc.public_message, step_id=step_id, status="error")
             docs, failed = [], True
 
-        blocks, sources = [], []
+        sources = []
         for i, doc in enumerate(docs, start=1):
             name = doc.metadata.get("source_name", "document")
             page = doc.metadata.get("page")
-            label = f"source: {name}" + (f", page {page}" if page else "")
-            blocks.append(f"[{i}] ({label})\n{doc.page_content.strip()}")
             sources.append({
                 "kind": "doc",
                 "index": i,
@@ -70,8 +69,11 @@ async def rag_node(state: Chatbot, config: RunnableConfig) -> dict:
         elif not failed:
             step("retrieval", "No matching passages", "Answering with what the model knows.", step_id=step_id)
 
-        messages = [SystemMessage(content=build_rag_prompt("\n\n".join(blocks), state.summary, state.user_memories))]
-        messages.extend(context_window(state.messages))
+        # The passages go into the user turn, fenced as data (services/untrusted.py), not into the system prompt.
+        block, flagged = passages_block(docs)
+        report(flagged, step_id="safety-rag")
+        messages = [SystemMessage(content=build_rag_prompt(state.summary, state.user_memories)),
+                    *with_data(context_window(state.messages), block)]
         response = await get_llm("main").ainvoke(messages, config=config)
         answer, meta = finish_answer(strip_think(message_text(response.content)), response, question, route="rag")
         return {"messages": [AIMessage(content=answer, id=response.id, response_metadata=meta)]}

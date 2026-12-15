@@ -43,6 +43,7 @@ from agentic_chatbot.prompts.agent_prompt import FINALIZE_INSTRUCTION, build_age
 from agentic_chatbot.services import connections
 from agentic_chatbot.services.knowledge_base import get_knowledge_base
 from agentic_chatbot.services.tool_policy import decide, server_of, tool_key
+from agentic_chatbot.services.untrusted import Fenced, fence, report
 from agentic_chatbot.tools.mcp_tools import get_agent_tools
 from agentic_chatbot.utils.message_builder import context_window, latest_user_text, message_text, strip_think
 
@@ -170,7 +171,17 @@ class _Loop:
         results = await asyncio.gather(*[_run_tool(self.by_name, c, self.timeout, self.max_chars) for c in calls])
         for call, result in zip(calls, results, strict=True):
             self.record(call, result)
-        return list(results)
+        # What a tool returns (a web page, an MCP server's answer) is outside text: the model gets it fenced as
+        # data (services/untrusted.py), after the timeline has shown the plain result.
+        fenced = [self.as_data(call, result) for call, result in zip(calls, results, strict=True)]
+        report([f for f, _ in fenced if f.scan.suspicious], step_id=f"safety-{calls[0]['id']}" if calls else "safety")
+        return [message for _, message in fenced]
+
+    def as_data(self, call: dict[str, Any], result: ToolMessage) -> tuple[Fenced, ToolMessage]:
+        text = result.content if isinstance(result.content, str) else message_text(result.content)
+        wrapped = fence(text, self.title(call["name"]), kind="tool")
+        return wrapped, ToolMessage(content=wrapped.text, tool_call_id=result.tool_call_id, name=result.name,
+                                    artifact=result.artifact, status=getattr(result, "status", "success"))
 
     def skip(self, call: dict[str, Any], text: str, summary: str) -> ToolMessage:
         """A call that won't run: the model gets ``text``, the timeline shows ``summary``."""

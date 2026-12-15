@@ -179,7 +179,9 @@ def test_sources_are_capped_balanced_and_trimmed_for_the_writer():
     assert len(sources) == 6
     # round-robin: every sub-question's best result comes before anyone's second
     assert [s["title"] for s in sources[:4]] == ["r0-0", "r1-0", "r2-0", "r3-0"]
-    assert len(block) < 6 * 200 + 6 * 120, "each excerpt is trimmed to its share of the budget"
+    # 200 characters of text per source plus its header and untrusted-data fence (~140); untrimmed would be ~18,000.
+    assert len(block) < 6 * 200 + 6 * 140, "each excerpt is trimmed to its share of the budget"
+    assert block.count("<untrusted kind=\"web\"") == 6 and block.count("</untrusted>") == 6
 
 
 def test_empty_report_is_retried_then_falls_back_to_the_sources(monkeypatch):
@@ -188,7 +190,7 @@ def test_empty_report_is_retried_then_falls_back_to_the_sources(monkeypatch):
 
     class Silent:
         async def ainvoke(self, messages, config=None):
-            calls.append(len(messages[0].content))
+            calls.append(sum(len(str(m.content)) for m in messages))  # the whole prompt: sources are in the user turn
             return AIMessage(content="")
 
     real = research_nodes.get_llm

@@ -7,13 +7,13 @@
  * move, Home and End jump, Escape closes it and returns to the button.
  */
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
-import { Brain, Cable, ChevronUp, Library, LogOut, Monitor, Moon, Settings2, Sun } from 'lucide-react';
+import { Brain, Cable, ChevronUp, Cloud, Library, LogOut, Monitor, Moon, Settings2, Sun } from 'lucide-react';
 import type { ThemeChoice } from '@/hooks/useTheme';
 import { useAuth } from '@/lib/auth';
 import { useChat } from '@/lib/chat-store';
 import { cn } from '@/lib/utils';
 
-const THEME_NAME: Record<ThemeChoice, string> = { light: 'Day', dark: 'Night', system: 'System' };
+const THEME_NAME: Record<ThemeChoice, string> = { light: 'Washi', kumo: 'Kumo', dark: 'Night', system: 'System' };
 
 interface AccountMenuProps {
   onOpenLibrary: () => void;
@@ -55,7 +55,7 @@ export function AccountMenu({ onOpenLibrary, onOpenMemory, onOpenSettings, theme
   const model = serverDown ? 'Server unreachable' : meta ? (meta.llm_ready ? meta.model.model : 'Choose a model') : 'Connecting…';
   const linked = (meta?.integrations?.items ?? []).filter((i) => i.kind === 'mcp' && (i.status === 'ok' || i.status === 'idle')).length;
   const memory = meta?.memory?.long_term;
-  const ThemeIcon = theme === 'dark' ? Moon : theme === 'light' ? Sun : Monitor;
+  const ThemeIcon = theme === 'dark' ? Moon : theme === 'kumo' ? Cloud : theme === 'light' ? Sun : Monitor;
 
   const items = () => Array.from(menu.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? []);
 

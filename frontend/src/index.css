@@ -55,6 +55,40 @@
   --shadow-lift: 0 1px 0 rgb(70 55 30 / 0.05), 0 12px 30px -18px rgb(70 55 30 / 0.35);
 }
 
+/*
+  Kumo (雲, cloud): a second day theme. Clean white, near-black text, one clear blue.
+  No paper texture, softer 12 px controls; the same fonts, marks and route meanings.
+  Only on the light look (useTheme sets data-palette="kumo" with data-theme="light").
+*/
+:root[data-theme='light'][data-palette='kumo'] {
+  --bg: #f7f7f6;
+  --bg-raised: #ffffff;
+  --bg-sunk: #efefee;
+  --panel: #fbfbfa;
+  --line: #e4e4e2;
+  --line-strong: #cfcfcc;
+  --text: #161616;
+  --text-muted: #4a4a4a;
+  --text-faint: #646464;
+  --route-chat: #2557d6;
+  --route-docs: #9c5800;
+  --route-agent: #1b7347;
+  --accent: #2557d6;
+  --accent-ink: #ffffff;
+  --danger: #b42318;
+  --signal: #d0342c;
+  --signal-ink: #ffffff;
+  --signal-surface: #fdf3f2;
+  --signal-line: #f0b8b3;
+  --user-bubble: #ffffff;
+  --user-bubble-line: #e4e4e2;
+  --code-bg: #f1f1ef;
+  --scrim: rgb(22 22 22 / 0.28);
+  --texture: none;
+  --r-control: 12px;
+  --shadow-lift: 0 1px 0 rgb(0 0 0 / 0.04), 0 12px 30px -18px rgb(0 0 0 / 0.28);
+}
+
 :root[data-theme='dark'] {
   color-scheme: dark;
   --bg: #111724;

@@ -32,7 +32,8 @@ const SECTIONS: { id: SettingsSection; label: string; icon: typeof Settings2 }[]
 ];
 
 const THEMES: { id: ThemeChoice; label: string }[] = [
-  { id: 'light', label: 'Day' },
+  { id: 'light', label: 'Washi' },
+  { id: 'kumo', label: 'Kumo' },
   { id: 'dark', label: 'Night' },
   { id: 'system', label: 'System' },
 ];
@@ -216,7 +217,7 @@ export function SettingsDialog({ open, onClose, section, onSection, theme, onThe
         {section === 'general' && (
           <>
             <h3 className="font-display text-[20px] font-semibold text-ink">General</h3>
-            <Row label="Theme" help="Washi by day, Tsukimi by night. System follows your computer.">
+            <Row label="Theme" help="Washi (paper) or Kumo (clean white) by day, Tsukimi by night. System follows your computer.">
               <Segmented label="Theme" value={theme} options={THEMES} onChange={onTheme} />
             </Row>
             <Row label="Typing speed" help="How fast answers appear on screen.">

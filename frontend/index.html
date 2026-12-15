@@ -10,9 +10,13 @@
     <title>Reittiä</title>
     <script>
       // Apply the theme before first paint to avoid a flash: the saved choice, else the OS's.
-      // Day = Washi (light), night = Tsukimi (dark).
+      // Day = Washi (light), night = Tsukimi (dark); Kumo = light with the Kumo palette.
       try {
         var t = localStorage.getItem('junction.theme');
+        if (t === 'kumo') {
+          document.documentElement.dataset.palette = 'kumo';
+          t = 'light';
+        }
         if (t !== 'light' && t !== 'dark') t = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
         document.documentElement.dataset.theme = t;
       } catch (e) {}

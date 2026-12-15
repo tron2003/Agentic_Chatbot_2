@@ -35,11 +35,13 @@ HSTS = (b"strict-transport-security", b"max-age=31536000; includeSubDomains")  #
 # * scripts: only our own files, plus the one inline script in index.html (the theme set before first
 #   paint), allowed by its hash, never 'unsafe-inline';
 # * styles: our files and inline styles (KaTeX writes style="" attributes into maths);
-# * images: ours, data:/blob: (charts, previews) and https: (pictures in web results);
+# * images: ours and data:/blob: (charts, previews) only. Never other sites: an image address is fetched the
+#   moment it renders, so an injected instruction could make an answer leak data in one (prompt-injection
+#   exfiltration). The answer renderer shows such pictures as links instead (frontend/src/lib/safe-media.ts);
 # * requests (fetch, the chat stream): this origin only. No plugins, no framing, forms post here only.
 _CSP_BASE = (
     "default-src 'self'; script-src 'self'{script_hashes}; style-src 'self' 'unsafe-inline'; "
-    "img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self'; "
+    "img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; "
     "object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
 )
 # FastAPI's API docs page loads Swagger UI from jsDelivr and starts it with an inline script.

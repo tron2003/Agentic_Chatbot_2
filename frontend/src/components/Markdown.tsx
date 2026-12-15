@@ -4,11 +4,13 @@ import rehypeHighlight from 'rehype-highlight';
 import rehypeKatex from 'rehype-katex';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
-import { Check, Copy } from 'lucide-react';
+import { Check, Copy, ImageOff } from 'lucide-react';
 // KaTeX's stylesheet travels with this (lazily loaded) module instead of the main CSS.
 import 'katex/dist/katex.min.css';
 import { ensureJapaneseFont } from '@/lib/fonts';
 import { normalizeMath, rehypeCaret, splitBlocks } from '@/lib/markdown-stream';
+import { currentOrigin, isOpenableUrl, isSafeImageSrc } from '@/lib/safe-media';
+import { hostname } from '@/lib/utils';
 
 function textOf(node: ReactNode): string {
   if (typeof node === 'string' || typeof node === 'number') return String(node);
@@ -57,9 +59,32 @@ const components: Components = {
     return <CodeBlock language={language}>{children}</CodeBlock>;
   },
   a({ href, children }) {
+    // The title shows the full address on hover, so a link's real destination is never hidden behind its text.
     return (
-      <a href={href} target="_blank" rel="noopener noreferrer">
+      <a href={href} title={href} target="_blank" rel="noopener noreferrer">
         {children}
+      </a>
+    );
+  },
+  img({ src, alt }) {
+    // Pictures from other sites don't load by themselves (lib/safe-media.ts): an injected instruction could
+    // otherwise make the answer leak data through an image address, with no click.
+    const url = typeof src === 'string' ? src : '';
+    if (isSafeImageSrc(url, currentOrigin())) return <img src={url} alt={alt ?? ''} loading="lazy" />;
+    const label = alt?.trim() || 'Image';
+    if (!isOpenableUrl(url)) return <span className="text-muted">[{label}]</span>;
+    return (
+      <a
+        href={url}
+        title={url}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="inline-flex items-center gap-1 rounded-md border border-line px-1.5 py-0.5 text-[13px] text-muted no-underline hover:text-ink"
+      >
+        <ImageOff className="size-3.5 shrink-0" aria-hidden />
+        <span>
+          {label} · {hostname(url)} (not loaded)
+        </span>
       </a>
     );
   },

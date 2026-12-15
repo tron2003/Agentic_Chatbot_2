@@ -217,6 +217,9 @@ def test_every_response_carries_the_security_headers(client):
     headers = client.get("/api/meta").headers
     csp = headers["content-security-policy"]
     assert "frame-ancestors 'none'" in csp and "object-src 'none'" in csp and "connect-src 'self'" in csp
+    # Images from other sites never load: an injected answer could leak data in an image address.
+    img_src = csp.split("img-src")[1].split(";")[0]
+    assert img_src.split() == ["'self'", "data:", "blob:"]
     script_src = csp.split("script-src")[1].split(";")[0]
     assert "'unsafe-inline'" not in script_src and "'unsafe-eval'" not in script_src
     assert headers["x-content-type-options"] == "nosniff" and headers["x-frame-options"] == "DENY"

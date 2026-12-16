@@ -201,7 +201,8 @@ class Settings(BaseSettings):
     # comma separated; 0 or missing = no budget). Matches the providers' free tiers so a provider is
     # skipped before it starts answering 429. Users' own keys never count against it.
     llm_daily_limits: str = "openrouter=1000,groq=1000,gemini=200"
-    llm_first_token_timeout_seconds: float = 30.0  # streaming: give up on a provider that sends nothing
+    # streaming: hand over from a provider that shows the user nothing (answer text or a tool call) this long
+    llm_first_token_timeout_seconds: float = 15.0
     llm_fallback_rounds: int = 2                    # passes over the chain, with backoff, before "busy"
 
     # Users' own API keys (services/user_keys.py), encrypted at rest with this secret. Any long random

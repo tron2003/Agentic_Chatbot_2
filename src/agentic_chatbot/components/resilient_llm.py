@@ -19,7 +19,8 @@ answer right now:
   user id ``provider:<name>``), so a provider is skipped once its free tier is
   used up instead of answering 429 all evening. Users' own keys don't count.
 * **Timeouts.** Every call has the provider's request timeout; a stream that
-  sends nothing within ``LLM_FIRST_TOKEN_TIMEOUT_SECONDS`` moves on.
+  shows the user nothing within ``LLM_FIRST_TOKEN_TIMEOUT_SECONDS`` (15) moves on: an empty opening chunk
+  or hidden reasoning doesn't count, only answer text outside <think> or a tool call.
 * **Retries with backoff.** Model calls have no side effects, so retrying them
   is safe. Rather than retrying one busy provider, the chain moves to the next
   one at once; only when every candidate failed for a temporary reason does it
@@ -407,15 +408,16 @@ class FallbackChatModel(BaseChatModel):
                 stream = c.runnable.astream(prompts.for_candidate(c), _QUIET, **call_kwargs)
                 sent = False
                 try:
-                    try:
-                        first = await asyncio.wait_for(stream.__anext__(), first_timeout)
-                    except StopAsyncIteration:
-                        breakers.success(c.key)
-                        return
-                    sent = True
-                    yield ChatGenerationChunk(message=_chunk(first, c, out, first=True))
-                    async for chunk in stream:
-                        yield ChatGenerationChunk(message=_chunk(chunk, c, out))
+                    # Wait for something the user will SEE: an empty opening chunk or hidden reasoning
+                    # doesn't count, or a provider that "answered" at once could keep the screen blank for a
+                    # minute (16 Dec: 80 s on a free OpenRouter model). Held chunks go out in order after.
+                    held, more = await _first_visible(stream, first_timeout)
+                    for i, chunk in enumerate(held):
+                        sent = True
+                        yield ChatGenerationChunk(message=_chunk(chunk, c, out, first=i == 0))
+                    if more:
+                        async for chunk in stream:
+                            yield ChatGenerationChunk(message=_chunk(chunk, c, out))
                 except asyncio.CancelledError:
                     raise
                 except LLMConfigError:
@@ -481,6 +483,44 @@ def _own_key_message(reasons: list[tuple[Candidate, str]], retry: int) -> str:
             lines.append(f"{name} couldn't answer with your key.")
     unique = list(dict.fromkeys(lines))
     return " ".join(unique) or "Your API keys couldn't answer right now. Check them in Settings → Model."
+
+
+def _shows_something(text: str, chunk: Any) -> bool:
+    """True once a stream has given the user something to see: answer text outside <think> or a tool call."""
+    if getattr(chunk, "tool_call_chunks", None) or getattr(chunk, "tool_calls", None):
+        return True
+    from agentic_chatbot.utils.message_builder import strip_think
+
+    shown = strip_think(text)
+    return bool(shown) and not "<think>".startswith(shown)  # "<thi" may be a tag split across chunks
+
+
+async def _first_visible(stream: Any, timeout: float) -> tuple[list[Any], bool]:
+    """Read ``stream`` up to and including its first visible chunk, within ``timeout`` seconds in all.
+
+    Returns (the chunks read, whether the stream has more). A stream that ends without showing anything
+    returns what it had (an empty answer is the caller's to handle). Past the deadline: TimeoutError,
+    which the chain classifies as a timeout and hands over to the next provider."""
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    held: list[Any] = []
+    text = ""
+    while True:
+        remaining = deadline - loop.time()
+        if remaining <= 0:
+            raise TimeoutError(f"nothing visible within {timeout:.0f} s")
+        try:
+            chunk = await asyncio.wait_for(stream.__anext__(), remaining)
+        except StopAsyncIteration:
+            return held, False
+        except TimeoutError:
+            raise TimeoutError(f"nothing visible within {timeout:.0f} s") from None
+        held.append(chunk)
+        content = getattr(chunk, "content", "")
+        text += content if isinstance(content, str) else "".join(
+            b.get("text", "") for b in content if isinstance(b, dict))
+        if _shows_something(text, chunk):
+            return held, True
 
 
 async def _backoff(seconds: float) -> None:
@@ -551,7 +591,10 @@ def _served(c: Candidate, out: _Outcome) -> dict[str, Any]:
               list(dict.fromkeys(p for p in [*out.passed_over, *out.tried[:-1]] if p != c.provider)))
     if before:
         meta["fallback_from"] = before
-        logger.info("Answered by %s after %s", c.name, ", ".join(before))
+        # Why each one didn't answer ("groq: rate_limit"), so a measurement says it without the server's logs.
+        why = {p.provider: kind or "error" for p, kind in out.reasons if p.provider in before}
+        meta["fallback_why"] = [f"{p}: {why.get(p, 'skipped')}" for p in before]
+        logger.info("Answered by %s after %s", c.name, ", ".join(meta["fallback_why"]))
     return meta
 
 

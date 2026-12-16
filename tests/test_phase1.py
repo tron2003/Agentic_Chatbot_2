@@ -242,6 +242,68 @@ def test_silent_provider_times_out_and_the_next_one_answers(monkeypatch):
     assert error is None and text == "on time "
 
 
+class Thinker(Fake):
+    """Streams hidden reasoning first (an empty chunk carrying reasoning, then a <think> block), one piece
+    every ``gap`` seconds, then the answer."""
+
+    reasoning_chunks: int = 3
+    gap: float = 0.0
+
+    async def _astream(self, messages, stop=None, run_manager=None, **kwargs):
+        self.calls += 1
+        yield ChatGenerationChunk(message=AIMessageChunk(content="", additional_kwargs={"reasoning_content": "hm"}))
+        yield ChatGenerationChunk(message=AIMessageChunk(content="<thi"))
+        yield ChatGenerationChunk(message=AIMessageChunk(content="nk>"))
+        for _ in range(self.reasoning_chunks):
+            if self.gap:
+                await asyncio.sleep(self.gap)
+            yield ChatGenerationChunk(message=AIMessageChunk(content="still thinking "))
+        yield ChatGenerationChunk(message=AIMessageChunk(content="</think>"))
+        for word in self.reply.split():
+            yield ChatGenerationChunk(message=AIMessageChunk(content=word + " "))
+
+
+def test_hidden_reasoning_doesnt_stop_the_first_token_timer(monkeypatch):
+    # 16 Dec: a free model sent reasoning at once and its first word after 80 s; the old timer stopped at the
+    # first chunk, so the chain waited it out. Now only visible text counts, and the next provider answers.
+    monkeypatch.setenv("LLM_FIRST_TOKEN_TIMEOUT_SECONDS", "1")
+    reset_caches()
+    slow = Thinker(reply="late", reasoning_chunks=5, gap=0.5)
+    text, error = _stream_text(chain(slow, Fake(reply="on time")))
+    assert error is None and text == "on time "
+
+
+def test_reasoning_within_the_timer_is_kept_in_order(monkeypatch):
+    monkeypatch.setenv("LLM_FIRST_TOKEN_TIMEOUT_SECONDS", "5")
+    reset_caches()
+    second = Fake(reply="never")
+    text, error = _stream_text(chain(Thinker(reply="the answer"), second))
+    assert error is None and second.calls == 0
+    assert text.endswith("</think>the answer ") and text.startswith("<think>")
+
+
+def test_first_visible_counts_a_tool_call_as_visible():
+    async def run():
+        async def stream():
+            yield AIMessageChunk(content="", tool_call_chunks=[{"name": "web_search", "args": "{", "id": "1",
+                                                                "index": 0}])
+            yield AIMessageChunk(content="never read")
+
+        held, more = await resilient_llm._first_visible(stream(), 1.0)
+        return held, more
+
+    held, more = asyncio.run(run())
+    assert len(held) == 1 and more
+
+
+def test_first_token_timeout_default_is_15_seconds(monkeypatch):
+    monkeypatch.delenv("LLM_FIRST_TOKEN_TIMEOUT_SECONDS", raising=False)
+    reset_caches()
+    from agentic_chatbot.core.settings import get_settings
+
+    assert get_settings().llm_first_token_timeout_seconds == 15.0
+
+
 def test_bind_tools_binds_every_candidate():
     bound = chain(Fake(), Fake()).bind_tools(["a_tool"])
     assert isinstance(bound, FallbackChatModel)

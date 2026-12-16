@@ -52,6 +52,9 @@ OPENAI_COMPATIBLE = {
     "gemini": "https://generativelanguage.googleapis.com/v1beta/openai/",
     "local": "http://localhost:8000/v1",
 }
+# Providers that send token usage at the end of a stream when asked (stream_options.include_usage). Groq's
+# usage includes prompt_tokens_details.cached_tokens: the part of the prompt its prompt cache served.
+STREAM_USAGE = frozenset({"openai", "openrouter", "groq"})
 
 
 def _normalise(provider: str) -> str:
@@ -228,6 +231,11 @@ def build_llm(provider: str, model: str, role: Role, *, api_key: str | None = No
         base_url = block.get("base_url") or OPENAI_COMPATIBLE[provider]
         if base_url:
             kwargs["base_url"] = base_url
+        if provider in STREAM_USAGE:
+            # Token counts on streamed answers too (a last chunk with usage), including the prompt tokens the
+            # provider served from its prompt cache: input_token_details.cache_read. Without this a stream
+            # reports nothing and the turn's tokens are estimated from characters.
+            kwargs["stream_usage"] = True
         return ChatOpenAI(**kwargs)
 
     if provider == "ollama":

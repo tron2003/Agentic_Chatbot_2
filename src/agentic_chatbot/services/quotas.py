@@ -129,7 +129,27 @@ class UsageCounter(AsyncCallbackHandler):
 
     def __init__(self) -> None:
         self.tokens = 0
+        # What providers reported (no estimates): prompt tokens, the part served from a prompt cache, output.
+        self.input_tokens = 0
+        self.cached_tokens = 0
+        self.output_tokens = 0
+        self.calls = 0
         self._prompt_chars: dict[UUID, int] = {}
+
+    def summary(self) -> dict[str, Any] | None:
+        """The turn's reported usage for the message metadata, or None when no provider reported any."""
+        if not self.input_tokens:
+            return None
+        return {"calls": self.calls, "input_tokens": self.input_tokens, "cached_tokens": self.cached_tokens,
+                "output_tokens": self.output_tokens,
+                "cache_hit_rate": round(self.cached_tokens / self.input_tokens, 3)}
+
+    def _count(self, usage: dict[str, Any]) -> None:
+        self.calls += 1
+        self.input_tokens += int(usage.get("input_tokens") or 0)
+        self.output_tokens += int(usage.get("output_tokens") or 0)
+        details = usage.get("input_token_details") or {}
+        self.cached_tokens += int(details.get("cache_read") or 0)
 
     async def on_chat_model_start(self, serialized: dict[str, Any], messages: list[list[Any]], *,
                                   run_id: UUID, **kwargs: Any) -> None:
@@ -148,6 +168,8 @@ class UsageCounter(AsyncCallbackHandler):
                 output_chars += len(gen.text or "")
                 usage = getattr(getattr(gen, "message", None), "usage_metadata", None) or {}
                 reported += int(usage.get("total_tokens") or 0)
+                if usage.get("input_tokens"):
+                    self._count(usage)
         if not reported:
             usage = (response.llm_output or {}).get("token_usage") or (response.llm_output or {}).get("usage") or {}
             reported = int(usage.get("total_tokens") or 0) if isinstance(usage, dict) else 0

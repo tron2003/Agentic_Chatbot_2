@@ -228,5 +228,6 @@ class ChatbotPipeline:
                             yield {"type": "answer", "content": answer, "route": route or node,
                                    **({"served_model": served} if served else {}),
                                    **({"served_provider": meta["served_provider"],
-                                       "fallback_from": list(meta.get("fallback_from") or [])}
+                                       "fallback_from": list(meta.get("fallback_from") or []),
+                                       "fallback_why": list(meta.get("fallback_why") or [])}
                                       if meta.get("fallback_from") and meta.get("served_provider") else {})}

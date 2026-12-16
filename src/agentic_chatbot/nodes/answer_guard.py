@@ -36,7 +36,8 @@ def _fallback(response: Any) -> tuple[Any, list[str], dict[str, Any]]:
     if chosen.provider != facts.provider:
         stale.append(_LABELS.get(chosen.provider, chosen.provider))
     keep = {"served_provider": facts.provider, "served_model": facts.model,
-            "fallback_from": list(meta.get("fallback_from") or [])}
+            "fallback_from": list(meta.get("fallback_from") or []),
+            **({"fallback_why": list(meta["fallback_why"])} if meta.get("fallback_why") else {})}
     return facts, stale, keep
 
 

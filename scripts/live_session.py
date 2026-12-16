@@ -144,13 +144,16 @@ class TurnResult:
     served_model: str | None = None   # after a fallback (or a router): the one that answered
     served_provider: str | None = None
     fallback_from: list[str] = field(default_factory=list)
+    fallback_why: list[str] = field(default_factory=list)   # "groq: rate_limit"
+    input_tokens: int = 0             # as the providers reported them, for every model call of the turn
+    cached_tokens: int = 0            # the part of input_tokens served from the provider's prompt cache
     error: str | None = None
     conversation_id: str | None = None
 
     @property
     def answered_by(self) -> str:
         if self.fallback_from:
-            return f"{self.served_provider} (after {', '.join(self.fallback_from)})"
+            return f"{self.served_provider} (after {', '.join(self.fallback_why or self.fallback_from)})"
         return self.served_provider or "chosen model"
 
 
@@ -181,6 +184,10 @@ def read_turn(lines: Iterable[str | bytes], started: float, clock: Callable[[], 
             r.served_model = meta.get("served_model")
             r.served_provider = meta.get("served_provider")
             r.fallback_from = list(meta.get("fallback_from") or [])
+            r.fallback_why = list(meta.get("fallback_why") or [])
+            usage = meta.get("usage") or {}
+            r.input_tokens = int(usage.get("input_tokens") or 0)
+            r.cached_tokens = int(usage.get("cached_tokens") or 0)
     r.total_s = clock() - started
     if r.ttft_s is None and not r.error:
         r.ttft_s = r.total_s  # answered without streaming (identity questions): the whole answer came at once

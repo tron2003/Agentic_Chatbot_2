@@ -108,6 +108,7 @@ class _Accumulator:
         # After a fallback: the provider that stood in, and the ones that couldn't answer (components/resilient_llm.py)
         self.served_provider: str | None = None
         self.fallback_from: list[str] = []
+        self.fallback_why: list[str] = []  # "groq: rate_limit": why each one didn't answer
 
     @classmethod
     def from_message(cls, message: dict) -> _Accumulator:
@@ -139,6 +140,7 @@ class _Accumulator:
             if ev.get("fallback_from"):
                 self.served_provider = ev.get("served_provider")
                 self.fallback_from = list(ev["fallback_from"])
+                self.fallback_why = list(ev.get("fallback_why") or [])
         elif kind == "approval_required":
             self.pending = list(ev.get("actions") or [])
             for action in self.pending:
@@ -206,8 +208,11 @@ class ChatTurn:
             # keep the one that wrote this answer.
             **({"served_model": acc.served_model}
                if acc.served_model and (llm["main"]["model"].lower() in ROUTERS or acc.fallback_from) else {}),
-            **({"served_provider": acc.served_provider, "fallback_from": acc.fallback_from}
+            **({"served_provider": acc.served_provider, "fallback_from": acc.fallback_from,
+                **({"fallback_why": acc.fallback_why} if acc.fallback_why else {})}
                if acc.fallback_from else {}),
+            # Tokens the providers reported for this turn, with the share their prompt caches served.
+            **({"usage": usage} if (usage := self.usage.summary()) else {}),
             "request_id": get_request_id(),
             # The LangSmith trace of this answer (core/tracing.py): search the project for this run id.
             **({"trace_id": self.trace.run_id} if self.trace else {}),

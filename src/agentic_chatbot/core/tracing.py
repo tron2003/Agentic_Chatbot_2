@@ -68,7 +68,7 @@ _SECRET_KEY = re.compile(r"(?i)(?:^|_|-)(?:api_?key|secret|password|passwd|autho
 _STRUCTURE_KEYS = frozenset({
     "id", "type", "role", "name", "lc", "model", "model_name", "model_provider", "ls_provider", "ls_model_name",
     "ls_model_type", "finish_reason", "stop_reason", "served_by", "served_provider", "served_model",
-    "fallback_from", "system_fingerprint",
+    "fallback_from", "fallback_why", "system_fingerprint",
     "langgraph_node", "langgraph_step", "langgraph_triggers", "langgraph_path", "langgraph_checkpoint_ns",
     "checkpoint_ns", "thread_id", "user_ref", "request_id", "source", "mode", "route", "label", "status",
     "tool_call_id", "environment", "app_version", "commit", "provider",

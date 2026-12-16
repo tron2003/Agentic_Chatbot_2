@@ -266,7 +266,14 @@ def run_live(url: str, api_key: str, turns: int, searches: int, client: Any = No
                 "answered_by": [r.answered_by for r in ok],
                 "fallbacks": sum(1 for r in ok if r.fallback_from),
                 "model": next((r.model for r in ok if r.model), None),
+                # Prompt caching: the share of prompt tokens the providers served from cache, per turn and in all.
+                "input_tokens": sum(r.input_tokens for r in ok),
+                "cached_tokens": sum(r.cached_tokens for r in ok),
+                "cache_hit_per_turn": [round(r.cached_tokens / r.input_tokens, 2) if r.input_tokens else None
+                                       for r in ok],
             }
+            c = out["chat"]
+            c["cache_hit_rate"] = round(c["cached_tokens"] / c["input_tokens"], 3) if c["input_tokens"] else None
 
             client_s, server_ms = [], []
             for _ in range(searches):
@@ -301,6 +308,12 @@ def print_live(s: dict[str, Any]) -> None:
     routing = ", ".join(f"{x['asked']}->{x['route']}" for x in c["routing"])
     print(f"    routing: {routing}")
     print(f"    answered by: {', '.join(sorted(set(c['answered_by'])))}; fallbacks: {c['fallbacks']}")
+    if c.get("input_tokens"):
+        per_turn = ", ".join("-" if x is None else f"{x:.0%}" for x in c["cache_hit_per_turn"])
+        print(f"    prompt cache: {c['cached_tokens']:,} of {c['input_tokens']:,} prompt tokens from cache "
+              f"({c['cache_hit_rate']:.0%}); per turn: {per_turn}")
+    elif c.get("turns"):
+        print("    prompt cache: the providers reported no token usage")
     for err in c["errors"]:
         print(f"    error: {err}")
     q = s["search"]

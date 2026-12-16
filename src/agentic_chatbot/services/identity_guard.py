@@ -288,11 +288,22 @@ class GuardResult:
     claims: list[str] = field(default_factory=list)
 
 
+def _undouble(name: str) -> str:
+    """A streamed answer's metadata is merged chunk by chunk, and LangChain joins strings when it merges: a
+    provider that sends ``model_name`` in two chunks gives "x:freex:free" (seen 15 Dec with openrouter/free).
+    A name that is the same text repeated is that text once."""
+    for times in (2, 3, 4):
+        part, rest = divmod(len(name), times)
+        if not rest and part and name == name[:part] * times:
+            return name[:part]
+    return name
+
+
 def served_model(response: Any) -> str | None:
     """The model that actually wrote a response (routers report it in the response metadata)."""
     meta = getattr(response, "response_metadata", None) or {}
     value = meta.get("model_name") or meta.get("model")
-    return str(value).strip() or None if value else None
+    return _undouble(str(value).strip()) or None if value else None
 
 
 def identity_sentence(facts: IdentityFacts, served: str | None = None) -> str:

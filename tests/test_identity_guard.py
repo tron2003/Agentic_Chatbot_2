@@ -180,3 +180,17 @@ def test_other_answers_stream_and_are_corrected_at_the_end(impostor, stream):
     after_reset = "".join(e["text"] for e in events[kinds.index("draft_reset"):] if e["type"] == "token")
     assert after_reset.startswith("I'm Reittiä") and "Particle" not in after_reset
     assert "Particle" not in events[-1]["message"]["content"]
+
+
+def test_a_model_name_sent_in_two_stream_chunks_is_not_doubled():
+    """Seen 15 Dec: "with nemotron…:freenemotron…:free via openrouter/free". LangChain joins strings when it
+    merges streamed chunks, so a router that sends model_name twice gave the name twice."""
+    from agentic_chatbot.services.identity_guard import served_model
+
+    name = "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free"
+    merged = AIMessageChunk(content="Hel", response_metadata={"model_name": name}) + AIMessageChunk(
+        content="lo", response_metadata={"model_name": name})
+    assert merged.response_metadata["model_name"] == name * 2  # the LangChain behaviour behind the bug
+    assert served_model(merged) == name
+    assert served_model(AIMessage(content="x", response_metadata={"model_name": "abab"})) == "ab"  # repeated text only
+    assert served_model(AIMessage(content="x", response_metadata={"model_name": "gpt-4o"})) == "gpt-4o"

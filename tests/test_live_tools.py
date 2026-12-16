@@ -154,13 +154,13 @@ def test_model_check_warns_for_a_missing_key_and_plans_the_whole_chain(monkeypat
     result = check.check_one("groq", "openai/gpt-oss-120b", "main", retry_wait=0)
     assert result.status == "WARN" and "not set" in result.detail
 
-    assert check.render_env()["LLM_FALLBACK"] == "groq,gemini"
-    monkeypatch.setenv("LLM_PROVIDER", "openrouter")
-    monkeypatch.setenv("LLM_FALLBACK", "groq,gemini")
+    assert check.render_env()["LLM_FALLBACK"] == "openrouter,gemini"
+    monkeypatch.setenv("LLM_PROVIDER", "groq")
+    monkeypatch.setenv("LLM_FALLBACK", "openrouter,gemini")
     reset_caches()
     plan = check.plan()
-    assert [(p, r) for p, r, _ in plan] == [("openrouter", "main"), ("groq", "main"), ("gemini", "main"),
-                                           ("openrouter", "router"), ("groq", "router"), ("gemini", "router")]
+    assert [(p, r) for p, r, _ in plan] == [("groq", "main"), ("openrouter", "main"), ("gemini", "main"),
+                                           ("groq", "router"), ("openrouter", "router"), ("gemini", "router")]
     text = check.markdown([result], "render", icons=False)
     assert "| WARN | groq | main |" in text
 

@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased: Groq first, an honest first-token timer, and prompt-cache numbers (2026-12-16)
+
+Live measurements on 16 Dec (`scripts/measure.py --url`, 6 turns each) put the free OpenRouter models at a first word p50 of 9.6–10.7 s, p95 24.6–75.8 s, with one turn at 80 s; Groq `openai/gpt-oss-120b` answered at p50 2.27 s, p95 7.49 s.
+
+### Changed: Groq is the default on Render
+- `render.yaml`: `LLM_PROVIDER=groq`, `LLM_FALLBACK=openrouter,gemini` (was OpenRouter first, then Groq and Gemini). The admin's choice in Settings → Model still wins over it.
+
+### Fixed: hidden reasoning stopped the first-token timer
+- The stream timeout ended at the first chunk, even an empty one or hidden reasoning, so a model that "thought" for 80 s kept the screen blank and the chain never handed over. It now waits for something the user sees: answer text outside `<think>`, or a tool call. Chunks before it are held and sent in order. `LLM_FIRST_TOKEN_TIMEOUT_SECONDS` default 30 → 15 s.
+
+### Added: what each turn cost, and why a fallback happened
+- Groq and OpenRouter are asked for token usage on streamed answers (`stream_usage`); usage was estimated from characters before. A turn's message metadata has `usage`: prompt tokens, the part served from the provider's prompt cache (`cached_tokens`, Groq's `prompt_tokens_details.cached_tokens`), output tokens and the cache hit rate. LangSmith shows the same per model call.
+- A fallback records why each provider was passed over: `fallback_why: ["groq: rate_limit"]`, kept in the metadata and traces.
+- `measure.py` prints the prompt-cache share (in all and per turn) and the fallback reasons.
+- A test pins the prompt order caching needs: fixed instructions first, the user's memories and the chat summary last.
+
+### Tests
+- 15 new (reasoning that doesn't stop the timer, held chunks kept in order, a tool call counts as visible, the 15 s default, usage and cache totals, `stream_usage` for Groq only where supported, the fallback reason, `measure.py` reading both, prompt order for chat, documents and agent); blueprint and model-check tests updated for Groq first. 527 pass.
+
 ## Unreleased: defence against prompt injection (2026-12-15)
 
 An audit on 14 Dec found the agent's actions were guarded (act tools wait for approval) but nothing guarded against injected instructions: document passages sat in the system prompt, tool and web output reached the model unmarked, and any answer could load a picture from any site.

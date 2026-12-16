@@ -66,9 +66,11 @@ services:
       - key: DB_POOL_MIN
         value: "1"
 
-      # ── Models: OpenRouter, then Groq, then Gemini ────────────────────────────
+      # ── Models: Groq, then OpenRouter, then Gemini ────────────────────────────
+      # Groq first since 16 Dec: measured live, first word p50 2.3 s vs 9.6-10.7 s on free OpenRouter models
+      # (p95 7.5 s vs 25-76 s). The admin's pick in Settings → Model still wins over this.
       - key: LLM_PROVIDER
-        value: openrouter
+        value: groq
       # Free OpenRouter models get retired (openai/gpt-oss-20b:free did in Dec 2026): change it here when that happens.
       - key: OPENROUTER_MODEL
         value: nvidia/nemotron-3.5-super-vl:free
@@ -79,7 +81,7 @@ services:
       - key: GEMINI_API_KEY
         sync: false                # also used for embeddings
       - key: LLM_FALLBACK
-        value: groq,gemini
+        value: openrouter,gemini
       - key: LLM_DAILY_LIMITS
         value: openrouter=1000,groq=1000,gemini=200
       # Users' own API keys are encrypted with this. Generate it once

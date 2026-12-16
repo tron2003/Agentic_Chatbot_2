@@ -94,8 +94,9 @@ def test_free_plan_settings(env: dict[str, dict]):
     assert value["EMBEDDING_PROVIDER"] == "gemini"
     assert value["RAG_COLLECTION"].endswith(value["GEMINI_EMBED_DIMENSIONS"])  # one collection per model
     assert value["FILE_STORAGE"] == "supabase"
-    assert value["LLM_PROVIDER"] == "openrouter"
-    assert value["LLM_FALLBACK"] == "groq,gemini"
+    assert value["LLM_PROVIDER"] == "groq"                  # fastest measured (16 Dec)
+    assert value["LLM_FALLBACK"] == "openrouter,gemini"
+    assert value["LLM_PROVIDER"] not in value["LLM_FALLBACK"].split(",")
     assert value["AUTH_ENABLED"] == "true"
     assert value["OUTBOUND_ALLOW_PRIVATE"] == "false"
     assert int(value["DB_POOL_SIZE"]) * 3 <= 15  # three pools; stay well under Neon's pooler limits

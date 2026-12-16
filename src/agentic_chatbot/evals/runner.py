@@ -56,6 +56,8 @@ class RunOptions:
     keep_chats: bool = False
     limit: int | None = None
     tags: list[str] = field(default_factory=list)
+    # name -> (rewrite, rerank); overrides ``ablation`` (the CI gate pins one exact configuration)
+    configs: dict[str, tuple[bool | None, bool | None]] | None = None
 
 
 def _select(cases: list[EvalCase], opts: RunOptions) -> list[EvalCase]:
@@ -106,7 +108,7 @@ class EvalRunner:
 
     # ── retrieval ─────────────────────────────────────────────────────────────
     def run_retrieval(self, cases: list[EvalCase]) -> dict[str, Any]:
-        configs = ABLATION if self.opts.ablation else CONFIGURED
+        configs = self.opts.configs or (ABLATION if self.opts.ablation else CONFIGURED)
         scored_cases = [c for c in cases if c.gold]
         out: dict[str, Any] = {"k": self.opts.k, "cases_with_gold": len(scored_cases), "configs": {}}
         for name, (rewrite, rerank) in configs.items():

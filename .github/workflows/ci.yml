@@ -53,6 +53,28 @@ jobs:
           pytest -q -k postgres -rs tests/test_app_state.py tests/test_phase2_runtime.py | tee pg.txt
           if grep -q "skipped" pg.txt; then echo "::error::Postgres tests were skipped"; exit 1; fi
 
+  retrieval:
+    # Document search must not get worse: the sample dataset is indexed with Gemini embeddings (what Render uses)
+    # and Hit@5 / Recall@5 / MRR / nDCG@5 are compared with evals/baseline.json. Skipped with a warning when no
+    # key is available (pull requests from forks) or Gemini is down; fails on a real drop.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+      - run: pip install -r requirements-dev.txt
+      - name: Retrieval quality against the baseline
+        env:
+          # A separate key keeps CI off production's free daily quota; falls back to the main one.
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY_CI || secrets.GEMINI_API_KEY }}
+        run: python evals/ci_gate.py
+
   frontend:
     runs-on: ubuntu-latest
     defaults:

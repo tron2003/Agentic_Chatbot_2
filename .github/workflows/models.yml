@@ -1,0 +1,43 @@
+name: Models still answer
+
+# Free models get retired without notice; on 11 Dec two of ours started answering 404 and the router quietly
+# degraded to keyword matching. Once a day this calls every model render.yaml sets up (main and router, the
+# primary and each fallback) and fails if one is gone. GitHub emails the repo owner when a scheduled run fails.
+# The job summary lists replacements. Not run on push, so it never holds up a deploy.
+#
+# Needs the repository secrets OPENROUTER_API_KEY, GROQ_API_KEY and GEMINI_API_KEY (Settings -> Secrets and
+# variables -> Actions). A missing one shows as a warning, not a failure.
+
+on:
+  schedule:
+    - cron: "17 3 * * *"   # 03:17 UTC, 08:47 in India
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+      - run: pip install -r requirements.txt
+      - name: Call each configured model
+        env:
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: python scripts/check_models.py --json models.json
+      - name: Keep the result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: models
+          path: models.json
+          if-no-files-found: ignore

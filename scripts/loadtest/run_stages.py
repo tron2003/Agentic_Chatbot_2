@@ -32,7 +32,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE.parent))
 
-from live_session import EMAIL_ENV, KEY_ENV, PASSWORD_ENV  # noqa: E402
+from live_session import EMAIL_ENV, KEY_ENV, PASSWORD_ENV, _dotenv  # noqa: E402
 
 
 def _ms(row: dict[str, str], col: str) -> float | None:
@@ -106,6 +106,9 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     env = dict(os.environ)
+    for name, value in _dotenv().items():  # REITTIA_* from .env when not set in the shell
+        if value and not env.get(name):
+            env[name] = value
     if not env.get(KEY_ENV):
         if not env.get(EMAIL_ENV):
             print(f"Set {EMAIL_ENV} (a test account) or {KEY_ENV} first.", file=sys.stderr)

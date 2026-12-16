@@ -11,6 +11,8 @@ Signing in, in this order:
 * ``REITTIA_EMAIL`` and ``REITTIA_PASSWORD``: a normal account, signed in like the web page does. A separate
   test account keeps your own history and quotas untouched. Without ``REITTIA_PASSWORD`` you're asked for it.
 
+Each is taken from the environment, else from the project's ``.env`` (only these three names are read from it).
+
 Everything a run creates goes into a project named "Measure …" or "Load test …", deleted at the end with its
 chats, documents and vectors, so nothing is left in the account.
 """
@@ -39,6 +41,30 @@ QUESTIONS = {
 }
 
 
+def _dotenv(path: Path = ROOT / ".env") -> dict[str, str]:
+    """REITTIA_* values from .env, without loading the rest of it (the scripts never use the app's settings).
+    Tolerates spaces around = and quotes, as python-dotenv does."""
+    wanted = {EMAIL_ENV, PASSWORD_ENV, KEY_ENV}
+    out: dict[str, str] = {}
+    try:
+        lines = path.read_text(encoding="utf-8-sig").splitlines()
+    except OSError:
+        return out
+    for line in lines:
+        name, sep, value = line.partition("=")
+        name = name.strip().removeprefix("export ").strip()
+        if sep and name in wanted:
+            value = value.strip()
+            if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+                value = value[1:-1]
+            elif value.startswith("#"):  # NAME=  # a comment: no value
+                value = ""
+            elif " #" in value:
+                value = value.split(" #", 1)[0].strip()
+            out[name] = value
+    return out
+
+
 @dataclass
 class Credentials:
     email: str = ""
@@ -47,11 +73,14 @@ class Credentials:
 
     @classmethod
     def from_env(cls, api_key: str = "", ask: bool = True) -> Credentials:
-        key = api_key or os.getenv(KEY_ENV, "")
+        """From the environment first, else from the project's .env (only these three names are read from it)."""
+        dotenv = _dotenv()
+        get = lambda name: os.getenv(name) or dotenv.get(name, "")  # noqa: E731
+        key = api_key or get(KEY_ENV)
         if key:
             return cls(api_key=key)
-        email = os.getenv(EMAIL_ENV, "").strip()
-        password = os.getenv(PASSWORD_ENV, "")
+        email = get(EMAIL_ENV).strip()
+        password = get(PASSWORD_ENV)
         if email and not password and ask:
             password = getpass.getpass(f"Password for {email}: ")
         return cls(email=email, password=password)

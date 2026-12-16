@@ -52,8 +52,10 @@ def test_read_turn_without_tokens_counts_the_whole_answer_and_keeps_errors():
 
 
 def test_credentials_prefer_a_key_and_never_prompt_when_told_not_to(monkeypatch):
+    import live_session
     from live_session import Credentials
 
+    monkeypatch.setattr(live_session, "_dotenv", lambda: {})  # not the developer's real .env
     monkeypatch.setenv("REITTIA_EMAIL", "t@example.com")
     monkeypatch.delenv("REITTIA_PASSWORD", raising=False)
     monkeypatch.delenv("REITTIA_API_KEY", raising=False)
@@ -63,6 +65,23 @@ def test_credentials_prefer_a_key_and_never_prompt_when_told_not_to(monkeypatch)
     monkeypatch.setenv("REITTIA_PASSWORD", "pw")
     account = Credentials.from_env(ask=False)
     assert account.present and account.describe() == "account t@example.com"
+
+
+def test_credentials_fall_back_to_the_project_env_file(tmp_path, monkeypatch):
+    import live_session
+
+    env = tmp_path / ".env"
+    env.write_text("OPENAI_API_KEY=sk-not-read\nREITTIA_EMAIL =t@example.com\nREITTIA_PASSWORD='p#w d'\n"
+                   "REITTIA_API_KEY=  # unset\n", encoding="utf-8")
+    parsed = live_session._dotenv(env)
+    assert parsed == {"REITTIA_EMAIL": "t@example.com", "REITTIA_PASSWORD": "p#w d", "REITTIA_API_KEY": ""}
+    monkeypatch.setattr(live_session, "_dotenv", lambda: parsed)
+    for name in ("REITTIA_EMAIL", "REITTIA_PASSWORD", "REITTIA_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    creds = live_session.Credentials.from_env(ask=False)
+    assert creds.present and (creds.email, creds.password) == ("t@example.com", "p#w d")
+    monkeypatch.setenv("REITTIA_EMAIL", "env@example.com")  # the environment wins over .env
+    assert live_session.Credentials.from_env(ask=False).email == "env@example.com"
 
 
 def test_measure_live_runs_in_a_throwaway_project_and_deletes_it(client):

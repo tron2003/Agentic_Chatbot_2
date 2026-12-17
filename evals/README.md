@@ -136,3 +136,32 @@ Then: `python evals/run_eval.py evals/datasets/<your folder>`.
 
 The sample dataset is about two made-up internal services (Kestrel Queue and Ledgerline), so no
 model can answer from what it learned in training: every correct answer has to come from the documents.
+
+## Deep research regression cases
+
+Web research has no gold passages (the sources change from run to run), so research cases
+are scored on what a good report must contain, taken from a real report that went wrong and
+was checked by hand:
+
+```bash
+python evals/research_eval.py                                  # evals/datasets/research/cases.jsonl
+python evals/research_eval.py --case nvidia-nov-2026-selloff
+```
+
+| Field | Meaning |
+|---|---|
+| `must_cover` | Facts the report needs; each passes when any of its `any` phrases appears |
+| `min_coverage` | Share of `must_cover` facts needed to pass |
+| `must_not` | Regular expressions for known mistakes (e.g. calling fiscal Q3 results "Q2") |
+| `max_unverified` | Most claims the claim check may flag (see below) |
+
+Every Deep research report goes through the **claim check** (`services/claim_check.py`,
+`research.claim_check` in config.yaml): each number and quarter label in the report must appear
+in a source the sentence cites. What it can't find is listed under the report in a
+"Couldn't verify" section and saved in the message's `claim_check` metadata, which this eval
+reads. It needs no model call, so it costs nothing and gives the same verdict every time.
+It can't judge claims without figures ("the main cause was…"); `must_not` patterns and the
+LLM judge cover those.
+
+When a research answer goes wrong, add it as a case: the question, the facts it missed, and a
+`must_not` pattern for the mistake. The case then guards against the same mistake coming back.

@@ -97,11 +97,16 @@ class EvalClient:
         return None if res.status_code == 404 else self._json(res)
 
     # ── chat ──────────────────────────────────────────────────────────────────
-    def chat(self, message: str, conversation_id: str | None = None, project_id: str | None = None) -> dict[str, Any]:
-        """Send one message and collect the streamed answer: route, final text, sources, timing."""
-        body = {"message": message, "conversation_id": conversation_id, "project_id": project_id}
+    def chat(self, message: str, conversation_id: str | None = None, project_id: str | None = None,
+             mode: str | None = None) -> dict[str, Any]:
+        """Send one message and collect the streamed answer: route, final text, sources, metadata, timing.
+
+        ``mode="deep_research"`` asks for a Deep research report, as the composer's toggle does.
+        """
+        body = {"message": message, "conversation_id": conversation_id, "project_id": project_id,
+                **({"mode": mode} if mode else {})}
         out: dict[str, Any] = {"route": None, "answer": "", "sources": [], "conversation_id": conversation_id,
-                               "error": None}
+                               "metadata": {}, "error": None}
         started = time.perf_counter()
         for _ in range(10):
             with self.http.stream("POST", "/api/chat/stream", json=body) as res:
@@ -147,6 +152,7 @@ class EvalClient:
             message = event.get("message") or {}
             out["answer"] = message.get("content") or ""
             meta = message.get("metadata") or {}
+            out["metadata"] = meta
             out["route"] = meta.get("route") or out["route"]
             out["sources"] = meta.get("sources") or out["sources"]
         elif kind == "error":

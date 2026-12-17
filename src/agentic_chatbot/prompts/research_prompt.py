@@ -45,7 +45,13 @@ Structure:
 Citations:
 - Back every factual claim with its source number as a Markdown link right after the claim, like [3](https://example.com/page). Use the exact URLs given. Several sources: [2](url)[5](url).
 - Use only the numbered sources. If they conflict, say so and give both. If they don't cover something, say it couldn't be verified rather than guessing.
+- Cite in every sentence and table row that has a number, not once per paragraph, and cite the source that actually contains that number.
 - Do not add a separate list of sources at the end; the app shows them.
+
+Figures and causes:
+- Copy numbers, dates and period names exactly as the source gives them (a company's "fiscal third quarter 2027" stays that, never "Q2"). Don't round or estimate; if you must, say "about".
+- For a fall or rise, give what the sources say happened on each big day. Call one cause the main one only if a source says so.
+- After writing, the app checks every figure against the source you cited for it and lists any it can't find under your report.
 
 Be specific: names, dates, numbers. No filler.
 {trust}{user_context}

@@ -156,6 +156,11 @@ research:
   # with half); raise both for large-context models.
   max_report_sources: 12
   source_budget_chars: 9000
+  # After the report is written, check its figures (numbers, quarter labels) against the
+  # sources each sentence cites (services/claim_check.py, no model call). annotate = list
+  # what couldn't be verified under the report; off = skip the check.
+  claim_check: annotate
+  claim_check_max_items: 8    # most flagged claims listed under a report
 
 memory:
   # Short-term memory: the conversation in this thread (LangGraph checkpointer).

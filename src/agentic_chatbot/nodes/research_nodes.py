@@ -7,7 +7,8 @@ Deep research route (route id ``agent``, shown as "Deep research").
                         │
                    research_review ──gaps──▶ research_worker × M (one follow-up round)
                         │
-                   research_write (streams a cited Markdown report)
+                   research_write (streams a cited Markdown report, then checks its figures
+                                   against the sources it cites: services/claim_check.py)
 
 A request is "deep" when the user turned on Deep research in the composer, or
 asks for research, a report, a comparison or an analysis. Quick look-ups
@@ -36,6 +37,7 @@ from agentic_chatbot.logging.logging_utils import ExecutionTimer
 from agentic_chatbot.nodes.answer_guard import finish_answer
 from agentic_chatbot.nodes.events import emit, step
 from agentic_chatbot.prompts.research_prompt import NO_SOURCES, PLAN_PROMPT, REFLECT_PROMPT, WRITE_PROMPT, today
+from agentic_chatbot.services.claim_check import annotate, check_report
 from agentic_chatbot.services.knowledge_base import get_knowledge_base
 from agentic_chatbot.services.spreadsheets import mentions_sheets, sheets_available
 from agentic_chatbot.services.untrusted import TRUST_SECTION, fence, report, with_data
@@ -298,13 +300,16 @@ def _candidates(notes: list[dict]) -> list[tuple[dict, dict, str]]:
 
 
 def number_sources(notes: list[dict], max_sources: int | None = None,
-                   budget_chars: int | None = None, flagged: list | None = None) -> tuple[list[dict], str]:
+                   budget_chars: int | None = None, flagged: list | None = None,
+                   texts: dict[int, str] | None = None) -> tuple[list[dict], str]:
     """Number distinct sources across all notes: (sources for the UI, text block for the writer).
 
     At most ``max_sources`` are kept, and their text is trimmed to share
     ``budget_chars``, so the writer's prompt fits a small model's context window.
     Each source is fenced as untrusted data, its title and address included (they come from the web too);
     sources that look like an injection attempt are added to ``flagged``.
+    ``texts`` receives each source's number and the text the writer sees (title and excerpt),
+    for the claim check after the report is written.
     """
     cfg = _cfg()
     max_sources = int(max_sources or cfg.get("max_report_sources", 16))
@@ -326,6 +331,8 @@ def number_sources(notes: list[dict], max_sources: int | None = None,
     blocks: list[str] = []
     for idx, (note, item, kind) in enumerate(picked, start=1):
         text = (item.get("content") or "")[:per_source]
+        if texts is not None:
+            texts[idx] = f"{item.get('title') or ''}\n{text}"
         if kind == "web":
             sources.append({"kind": "web", "index": idx, "title": item.get("title") or item["url"], "url": item["url"],
                             "snippet": text[:280]})
@@ -358,6 +365,41 @@ def findings_digest(sources: list[dict]) -> str:
     return "\n".join(lines)
 
 
+def claim_check(answer: str, texts: dict[int, str]) -> str:
+    """Check the report's figures against the sources it cites (services/claim_check.py).
+
+    Adds a timeline stop and a ``claim_check`` event (saved in the message's metadata).
+    With ``research.claim_check: annotate`` (the default), figures not found in their
+    sources are listed under the report in a "Couldn't verify" section, replacing what
+    was streamed; ``off`` skips the check.
+    """
+    cfg = _cfg()
+    mode = str(cfg.get("claim_check", "annotate")).strip().lower()
+    if mode in {"off", "false", "0", "no", "none"} or not texts or not answer:
+        return answer
+    try:
+        result = check_report(answer, texts)
+    except Exception:  # noqa: BLE001 - a checker bug must never cost the user their report
+        logger.exception("Claim check failed; keeping the report as written")
+        return answer
+    summary = result.summary()
+    emit({"type": "claim_check", **summary})
+    checked, unverified = summary["claims_checked"], len(summary["unverified"])
+    if not unverified:
+        detail = (f"All {checked} claim{'s' if checked != 1 else ''} with figures match their sources."
+                  if checked else "The report has no figures to check.")
+        step("thinking", "Checked the figures", detail, step_id="research-check")
+        return answer
+    step("thinking", f"Couldn't verify {unverified} claim{'s' if unverified != 1 else ''}",
+         "\n".join(f"- {u['text']} ({'; '.join(u['problems'])})" for u in summary["unverified"][:8]),
+         step_id="research-check", status="error")
+    logger.info("Claim check: %d of %d claims with figures not found in their sources", unverified, checked)
+    annotated = annotate(answer, result, max_items=int(cfg.get("claim_check_max_items", 8)))
+    emit({"type": "draft_reset"})
+    emit({"type": "token", "text": annotated})
+    return annotated
+
+
 async def research_write(state: Chatbot, config: RunnableConfig) -> dict:
     """Write the cited report. Its tokens stream to the client as the answer.
 
@@ -385,7 +427,8 @@ async def research_write(state: Chatbot, config: RunnableConfig) -> dict:
             if attempt:  # the retry: half the sources (at least 2), a third of the text
                 limit, chars = max(2, len(sources) // 2), budget // 3
             flagged: list = []
-            sources, block = number_sources(state.research_notes, limit, chars, flagged=flagged)
+            texts: dict[int, str] = {}
+            sources, block = number_sources(state.research_notes, limit, chars, flagged=flagged, texts=texts)
             if attempt == 0:
                 report(flagged, step_id="safety-research")
             step("thinking", "Writing the report" if attempt == 0 else "Writing the report again, with fewer sources",
@@ -412,5 +455,6 @@ async def research_write(state: Chatbot, config: RunnableConfig) -> dict:
                  step_id="research-write", status="error")
         else:
             step("thinking", "Wrote the report", f"{len(sources)} sources", step_id="research-write")
+            answer = claim_check(answer, texts)
         # Notes are only needed for this turn; clearing them keeps the saved thread small.
         return {"messages": [AIMessage(content=answer, id=response_id, response_metadata=meta)], "research_notes": None}

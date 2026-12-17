@@ -109,6 +109,7 @@ class _Accumulator:
         self.served_provider: str | None = None
         self.fallback_from: list[str] = []
         self.fallback_why: list[str] = []  # "groq: rate_limit": why each one didn't answer
+        self.claim_check: dict | None = None  # Deep research: figures checked against their sources
 
     @classmethod
     def from_message(cls, message: dict) -> _Accumulator:
@@ -133,6 +134,8 @@ class _Accumulator:
             self.steps[s["id"]] = {**self.steps.get(s["id"], {}), **s}
         elif kind == "sources":
             self.sources = list(ev.get("items") or [])
+        elif kind == "claim_check":
+            self.claim_check = {k: v for k, v in ev.items() if k != "type"}
         elif kind == "answer":
             self.answer = ev.get("content") or ""
             self.route = self.route or ev.get("route")
@@ -213,6 +216,7 @@ class ChatTurn:
                if acc.fallback_from else {}),
             # Tokens the providers reported for this turn, with the share their prompt caches served.
             **({"usage": usage} if (usage := self.usage.summary()) else {}),
+            **({"claim_check": acc.claim_check} if acc.claim_check else {}),
             "request_id": get_request_id(),
             # The LangSmith trace of this answer (core/tracing.py): search the project for this run id.
             **({"trace_id": self.trace.run_id} if self.trace else {}),

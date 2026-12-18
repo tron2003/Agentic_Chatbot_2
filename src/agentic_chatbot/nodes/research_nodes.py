@@ -39,6 +39,8 @@ from agentic_chatbot.nodes.events import emit, step
 from agentic_chatbot.prompts.research_prompt import NO_SOURCES, PLAN_PROMPT, REFLECT_PROMPT, WRITE_PROMPT, today
 from agentic_chatbot.services.claim_check import annotate, check_report
 from agentic_chatbot.services.knowledge_base import get_knowledge_base
+from agentic_chatbot.services.move_days import day_questions, is_move_question, move_days, timeline_question
+from agentic_chatbot.services.source_quality import rank_results, source_tier
 from agentic_chatbot.services.spreadsheets import mentions_sheets, sheets_available
 from agentic_chatbot.services.untrusted import TRUST_SECTION, fence, report, with_data
 from agentic_chatbot.tools.web_tool import PROVIDER_LABELS, search_results, web_search_available
@@ -64,6 +66,7 @@ SEARCH_TIMEOUT_SECONDS = 40.0
 # Search the document library too only when the request is about the user's files;
 # otherwise unrelated passages (a system-design PDF in a question about Vanguard) crowd out the web sources.
 DOC_INTENT = re.compile(r"\b(document|docs|pdf|paper|report i (?:uploaded|attached)|file|uploaded|attached|my notes|library|knowledge base)\b", re.I)
+TIMELINE_HINT = re.compile(r"\b(timeline|day[- ]by[- ]day|daily moves|biggest (?:moves|drops|falls|gains))\b", re.I)
 
 
 class SubQuestion(BaseModel):
@@ -165,6 +168,11 @@ async def research_plan(state: Chatbot, config: RunnableConfig) -> dict:
             questions = []
         if not questions:
             questions = _dedupe(fallback_plan(question, count), set(), count)
+        if is_move_question(question) and not any(TIMELINE_HINT.search(q.query) for q in questions):
+            # "Why did X fall in November?" is several days with different causes: start from the timeline,
+            # and the gap check adds one search per big-move day it finds (services/move_days.py).
+            text, query = timeline_question(question)
+            questions = _dedupe([SubQuestion(question=text, query=query), *questions], set(), count)
 
         step("thinking", f"Planned {len(questions)} sub-question{'s' if len(questions) != 1 else ''}",
              "\n".join(f"{i}. {q.question}" for i, q in enumerate(questions, 1)), step_id="research-plan")
@@ -206,9 +214,10 @@ async def research_worker(task: ResearchTask, config: RunnableConfig) -> dict:
             provider, answer, results, problem = await asyncio.wait_for(
                 search_results(task["query"]), timeout=SEARCH_TIMEOUT_SECONDS
             )
+            # Filings, official sites and wire services before user-posted pages (services/source_quality.py).
             note.update(provider=provider, answer=answer, problem=problem, results=[
                 {"title": r.get("title") or r.get("url", ""), "url": r["url"], "content": (r.get("content") or "").strip()[:chars]}
-                for r in results[:per_query]
+                for r in rank_results(results)[:per_query]
             ])
         except TimeoutError:
             note["problem"] = f"Search timed out after {SEARCH_TIMEOUT_SECONDS:.0f}s."
@@ -264,17 +273,24 @@ async def research_review(state: Chatbot, config: RunnableConfig) -> dict:
         findings=fence(_findings(state.research_notes)[:9000], "search results", kind="web").text,
         count=count,
     )
+    seen = {q["query"].casefold() for q in state.research_questions}
+    # One search per big-move day found in the notes, whatever the model decides below: a model reading
+    # snippets tends to call a month's fall "covered" once it has found one cause (services/move_days.py).
+    days = _move_day_follow_ups(state, seen)
     try:
         reflection = await structured_invoke(Reflection, prompt, REFLECT_EXAMPLE, config=config)
+        model_follow = [] if reflection.sufficient else reflection.follow_ups
     except LLMConfigError:
         raise
     except Exception as exc:
-        logger.warning("Research gap check failed (%s); writing the report", exc)
-        step("thinking", "Checked for gaps", "Skipped: the model couldn't review the notes.", step_id="research-review")
-        return {}
+        if not days:
+            logger.warning("Research gap check failed (%s); writing the report", exc)
+            step("thinking", "Checked for gaps", "Skipped: the model couldn't review the notes.", step_id="research-review")
+            return {}
+        logger.warning("Research gap check failed (%s); searching the big-move days only", exc)
+        model_follow = []
 
-    seen = {q["query"].casefold() for q in state.research_questions}
-    follow = [] if reflection.sufficient else _dedupe(reflection.follow_ups, seen, count)
+    follow = [*days, *_dedupe(model_follow, seen, count)]
     if not follow:
         step("thinking", "Checked for gaps", "The sources cover the request.", step_id="research-review")
         return {}
@@ -288,15 +304,42 @@ async def research_review(state: Chatbot, config: RunnableConfig) -> dict:
     return {"research_round": nxt, "research_questions": [*state.research_questions, *tasks]}
 
 
-def _candidates(notes: list[dict]) -> list[tuple[dict, dict, str]]:
-    """Every result as (note, item, kind), interleaved across sub-questions: each one's best result
-    first, then each one's second best, and so on, so a size limit keeps every angle covered."""
-    ordered = sorted(notes, key=lambda x: (x.get("round", 0), x.get("index", 0)))
-    lists = [[(n, r, "web") for r in n.get("results", [])] + [(n, d, "doc") for d in n.get("docs", [])] for n in ordered]
+def _move_day_follow_ups(state: Chatbot, seen: set[str]) -> list[SubQuestion]:
+    """For "why did X fall/rise in <period>": a sub-question for each big-move day in the notes (``seen`` is
+    updated with their queries so the model's follow-ups can't repeat them)."""
+    question = latest_user_text(state.messages)
+    limit = int(_cfg().get("max_move_days", 5))
+    if limit <= 0 or state.research_round != 1 or not is_move_question(question):
+        return []
+    days = move_days(state.research_notes, question, limit=limit)
+    out = []
+    for text, query in day_questions(question, days, seen):
+        seen.add(query.casefold())
+        out.append(SubQuestion(question=text, query=query))
+    if days:
+        logger.info("Big-move days found: %s", ", ".join(f"{d.label} ({len(d.sources)} sources)" for d in days))
+    return out
+
+
+def _interleave(lists: list[list[tuple[dict, dict, str]]]) -> list[tuple[dict, dict, str]]:
     out: list[tuple[dict, dict, str]] = []
     for rank in range(max((len(x) for x in lists), default=0)):
         out.extend(x[rank] for x in lists if rank < len(x))
     return out
+
+
+def _candidates(notes: list[dict]) -> list[tuple[dict, dict, str]]:
+    """Every result as (note, item, kind), interleaved across sub-questions: each one's best result
+    first, then each one's second best, and so on, so a size limit keeps every angle covered.
+    User-posted pages (social posts, forums, trading apps: tier 3 in services/source_quality.py) come
+    after every other source, so they are the first to go when there are more sources than fit."""
+    ordered = sorted(notes, key=lambda x: (x.get("round", 0), x.get("index", 0)))
+    good, low = [], []
+    for n in ordered:
+        web = [(n, r, "web") for r in n.get("results", [])]
+        good.append([c for c in web if source_tier(c[1].get("url") or "") < 3] + [(n, d, "doc") for d in n.get("docs", [])])
+        low.append([c for c in web if source_tier(c[1].get("url") or "") >= 3])
+    return _interleave(good) + _interleave(low)
 
 
 def number_sources(notes: list[dict], max_sources: int | None = None,

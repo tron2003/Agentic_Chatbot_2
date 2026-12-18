@@ -41,6 +41,11 @@ llm:
     base_url: https://api.groq.com/openai/v1
     api_key: ${GROQ_API_KEY}
     temperature: 0.3
+    # The free tier takes 8,000 tokens a minute, and answers 413 to any single request over that (an agent
+    # turn with search results: 31,903 tokens on 17 Dec). Requests estimated over this many tokens skip Groq
+    # and go to the next provider; the margin covers the 4-characters-a-token estimate. 0 = no limit
+    # (a paid Groq plan). Users' own keys are never limited here.
+    max_request_tokens: ${GROQ_MAX_REQUEST_TOKENS:-7000}
 
   gemini:
     model_name: ${GEMINI_MODEL:-gemini-2.5-flash}
@@ -126,6 +131,14 @@ rag:
   rerank_candidates: 20   # passages the reranker scores (k of them are kept)
   chunk_size: 1000
   chunk_overlap: 150
+  # On Postgres: search through an HNSW index per collection (services/vector_index.py), built in the
+  # background the first time a collection is searched. false = PGVector's exact search.
+  # m / ef_construction shape the index (bigger: better recall, slower build); ef_search is how many
+  # candidates a search looks at (at least fetch_k).
+  hnsw: ${RAG_HNSW:-true}
+  hnsw_m: 16
+  hnsw_ef_construction: 64
+  hnsw_ef_search: 100
 
 agent:
   # auto = Tavily when TAVILY_API_KEY is set, else DuckDuckGo (no key needed);
@@ -149,7 +162,10 @@ research:
   # skip the plan and use the tool agent directly.
   max_sub_questions: 4    # sub-questions in the first round
   max_rounds: 2           # 1 = no follow-up round after the gap check
-  results_per_query: 5    # web results kept per sub-question
+  results_per_query: 5    # web results kept per sub-question (filings and news before social posts)
+  # "Why did X fall in November?": after the first round, search each of up to this many big-move
+  # days found in the results (services/move_days.py). 0 = off.
+  max_move_days: 5
   note_chars: 1200        # characters kept from each result
   # Sources given to the report writer (balanced across sub-questions) and their total text.
   # Small/free models return an empty report when this is too long (the writer then retries

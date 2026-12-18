@@ -13,6 +13,8 @@ PLAN_PROMPT = """You plan web research. Today's date is {today}.
 
 Break the user's request into {count} or fewer focused sub-questions that together cover it well: background and key facts, the current state and recent developments, numbers worth checking, and different viewpoints or comparisons where relevant.
 
+If the request asks why a price, stock, index or currency moved over a period, start with a sub-question for a day-by-day timeline of the biggest moves in that period; a month's move usually has several days with different causes.
+
 For each sub-question give a short web search query (3 to 8 words, no quotes or operators). Include the year in queries about recent events. Resolve words like "it" or "they" using the conversation.
 {context}
 User request:
@@ -50,7 +52,8 @@ Citations:
 
 Figures and causes:
 - Copy numbers, dates and period names exactly as the source gives them (a company's "fiscal third quarter 2027" stays that, never "Q2"). Don't round or estimate; if you must, say "about".
-- For a fall or rise, give what the sources say happened on each big day. Call one cause the main one only if a source says so.
+- For a fall or rise, cover every big day the sources mention, each with what the sources say caused it, in date order. Call one cause the main one only if a source says so.
+- Prefer filings, official statements and established news over blogs and social posts; if they disagree, give the better source's account.
 - After writing, the app checks every figure against the source you cited for it and lists any it can't find under your report.
 
 Be specific: names, dates, numbers. No filler.

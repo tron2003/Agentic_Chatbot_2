@@ -227,6 +227,7 @@ class SearchResponse(BaseModel):
     query: str
     search_query: str = Field(..., description="The query actually searched (rewritten when rewriting applied)")
     rewritten: bool
+    rewrite_failed: str | None = Field(None, description="Why rewriting fell back to the query as typed, if it did")
     reranked: bool
     elapsed_ms: int
     passages: list[PassageOut]

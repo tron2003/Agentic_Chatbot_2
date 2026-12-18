@@ -122,12 +122,16 @@ class EvalRunner:
                 rows.append((case, scores))
                 per_case.append({
                     "id": case.id, "search_query": res["search_query"], "rewritten": res["rewritten"],
+                    "rewrite_failed": res.get("rewrite_failed"),
                     "reranked": res["reranked"], "elapsed_ms": res["elapsed_ms"], **scores,
                     "top": [{"rank": p["rank"], "source": p["source_name"], "chunk": p["chunk"],
                              "rerank_score": p.get("rerank_score"), "text": p["text"][:160]} for p in res["passages"][:3]],
                 })
             out["configs"][name] = {
                 "rewrite": rewrite, "rerank": rerank,
+                # Questions whose rewrite fell back to the original (rate limit, timeout): the row under-counts
+                # what rewriting does by this many questions.
+                "rewrite_failures": sum(1 for c in per_case if c.get("rewrite_failed")),
                 "summary": _summarise_by_group(rows, RETRIEVAL_KEYS),
                 "latency_ms": {"p50": _percentile(latencies, 50), "p95": _percentile(latencies, 95)},
                 "cases": per_case,

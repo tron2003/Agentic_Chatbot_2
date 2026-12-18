@@ -14,6 +14,7 @@ import asyncio
 import logging
 import re
 from collections.abc import Sequence
+from contextvars import ContextVar
 
 from langchain_core.messages import BaseMessage, HumanMessage
 from langchain_core.runnables import RunnableConfig
@@ -27,6 +28,15 @@ logger = logging.getLogger(__name__)
 
 MAX_HISTORY_MESSAGES = 6
 MAX_QUERY_CHARS = 300
+
+# Why the last rewrite in this task fell back to the question as typed (a rate limit, a timeout), or None.
+# The search API reports it, so the eval's "+rewrite" rows can say which questions weren't really rewritten
+# instead of quietly scoring the original question as a rewrite (3 Dec baseline).
+_failure: ContextVar[str | None] = ContextVar("rewrite_failure", default=None)
+
+
+def rewrite_failure() -> str | None:
+    return _failure.get()
 
 REWRITE_PROMPT = """Rewrite the user's latest message as a standalone search query for finding passages in their documents.
 
@@ -73,6 +83,7 @@ async def rewrite_query(messages: Sequence[BaseMessage], question: str, summary:
     ``messages`` is the conversation ending with the latest user message;
     ``enabled`` overrides ``rag.rewrite_query``.
     """
+    _failure.set(None)
     on = rewrite_enabled() if enabled is None else enabled
     if not question.strip() or not on or not needs_rewrite(messages):
         return question
@@ -92,6 +103,7 @@ async def rewrite_query(messages: Sequence[BaseMessage], question: str, summary:
         reply = await asyncio.wait_for(get_llm("router").ainvoke([HumanMessage(content=prompt)], config=quiet), timeout)
     except Exception as exc:  # noqa: BLE001 - retrieval still works with the original question
         logger.info("Query rewrite skipped (%s: %s)", type(exc).__name__, str(exc)[:160])
+        _failure.set(f"{type(exc).__name__}: {str(exc)[:120]}")
         return question
     rewritten = clean_query(message_text(reply.content), question)
     if rewritten != question:

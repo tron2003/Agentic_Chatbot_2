@@ -177,9 +177,31 @@ class Judge:
         self.runs = max(1, runs)
         self.timeout = timeout
 
+    RATE_LIMIT_TRIES = 5
+
+    async def _invoke(self, prompt: str) -> Any:
+        """One model call. A per-minute rate limit (free tiers: Gemini about 10 a minute, OpenRouter 20) waits and
+        tries again, up to RATE_LIMIT_TRIES; a daily limit fails at once, since waiting minutes won't help.
+        Without this, a free judge failed every call after the first few (18 Dec: 65 of 65)."""
+        from agentic_chatbot.components.resilient_llm import _retry_after, classify
+
+        for attempt in range(self.RATE_LIMIT_TRIES):
+            try:
+                return await asyncio.wait_for(self.llm.ainvoke([HumanMessage(content=prompt)]), self.timeout)
+            except Exception as exc:
+                kind, _ = classify(exc)
+                text = str(exc).lower()
+                daily = "per-day" in text or "per day" in text or "perday" in text
+                if kind != "rate_limit" or daily or attempt == self.RATE_LIMIT_TRIES - 1:
+                    raise
+                wait = min(60.0, _retry_after(exc) or 5.0 * 2 ** attempt)
+                logger.info("Judge rate limited; waiting %.0f s (try %d of %d)", wait, attempt + 2, self.RATE_LIMIT_TRIES)
+                await asyncio.sleep(wait)
+        raise RuntimeError("unreachable")
+
     async def _ask(self, schema: type[BaseModel], prompt: str) -> BaseModel:
         """One judge call; asks again once if the reply wasn't valid JSON."""
-        reply = await asyncio.wait_for(self.llm.ainvoke([HumanMessage(content=prompt)]), self.timeout)
+        reply = await self._invoke(prompt)
         text = message_text(reply.content)
         try:
             return parse_json_model(schema, text)
@@ -187,7 +209,7 @@ class Judge:
             logger.info("Judge reply wasn't valid JSON (%s); asking again", exc)
             retry = (f"{prompt}\n\nYour previous reply could not be parsed. Reply with the JSON object only, "
                      "no other text.")
-            reply = await asyncio.wait_for(self.llm.ainvoke([HumanMessage(content=retry)]), self.timeout)
+            reply = await self._invoke(retry)
             return parse_json_model(schema, message_text(reply.content))
 
     async def _repeat(self, metric: str, schema: type[BaseModel], prompt: str, score_of, verdict_of) -> JudgeResult:

@@ -204,8 +204,8 @@ async def search_documents(body: SearchRequest) -> SearchResponse:
         for i, d in enumerate(result.docs, start=1)
     ]
     return SearchResponse(query=body.query, search_query=result.search_query, rewritten=result.rewritten,
-                          reranked=result.reranked, elapsed_ms=round((time.perf_counter() - started) * 1000),
-                          passages=passages)
+                          rewrite_failed=result.rewrite_failed, reranked=result.reranked,
+                          elapsed_ms=round((time.perf_counter() - started) * 1000), passages=passages)
 
 
 @router.get("/documents/{doc_id}/passages/{chunk}", response_model=PassageOut)

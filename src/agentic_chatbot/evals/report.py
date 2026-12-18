@@ -55,6 +55,11 @@ def render(report: dict[str, Any]) -> str:
                          f"{_ms(cfg['latency_ms']['p50'])} |")
         lines += ["", "**Hit@k**: a relevant passage is in the top k. **MRR**: 1 / rank of the first relevant passage "
                   "(1.0 = always first). **nDCG**: rewards relevant passages near the top.", ""]
+        failed = {name: cfg.get("rewrite_failures") for name, cfg in retrieval["configs"].items() if cfg.get("rewrite_failures")}
+        if failed:
+            lines += ["> Rewriting fell back to the question as typed (rate limit or timeout) for "
+                      + ", ".join(f"{n} question{'s' if n != 1 else ''} in **{name}**" for name, n in failed.items())
+                      + ". Those rows under-count what rewriting does.", ""]
         last = list(retrieval["configs"].values())[-1]
         misses = [c for c in last["cases"] if not c.get("hit")]
         if misses:

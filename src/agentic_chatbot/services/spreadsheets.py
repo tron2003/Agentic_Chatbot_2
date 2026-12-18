@@ -204,7 +204,10 @@ CALC_INTENT = re.compile(
     r"compare|trend|difference|calculate|compute)\b",
     re.I,
 )
-_STOP = {"date", "name", "amount", "value", "total", "type", "code", "number", "sheet", "data", "file", "with", "from"}
+_STOP = {"date", "name", "amount", "value", "total", "type", "code", "number", "sheet", "data", "file", "with", "from",
+         # words of the names given to pasted content ("Pasted table 2026-12-17 16.40.05.tsv", "Screenshot ...png"):
+         # "the screenshot I pasted" is about the screenshot, not the pasted table
+         "pasted", "screenshot", "image", "text"}
 
 
 def mentions_sheets(text: str) -> bool:

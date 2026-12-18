@@ -1,6 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import type { UploadJob, UploadJobsResponse } from './types';
-import { progressLabel, sendTimeoutFor, uploadWithProgress, type UploadProgress } from './uploads';
+import { extensionOf, progressLabel, sendTimeoutFor, unsupportedReason, uploadWithProgress, type UploadProgress } from './uploads';
+
+describe('supported file types', () => {
+  it('accepts the new formats and refuses others with a reason, before uploading', () => {
+    for (const name of ['deck.PPTX', 'notes.odt', 'Screenshot 2026-12-17 16.40.05.png', 'mail.eml', 'book.epub', 'old.rtf']) {
+      expect(unsupportedReason(name)).toBeNull();
+    }
+    expect(unsupportedReason('setup.exe')).toMatch(/^setup\.exe: \.exe files aren't supported\. You can add PDF, Word/);
+    expect(unsupportedReason('Makefile')).toMatch(/files without an extension aren't supported/);
+    expect(extensionOf('archive.tar.GZ')).toBe('.gz');
+  });
+});
 
 const job = (id: string, patch: Partial<UploadJob> = {}): UploadJob => ({
   id, name: `${id}.pdf`, size_bytes: 10, status: 'queued', done: 0, total: 0, percent: 0, created_at: 0, updated_at: 0, ...patch,

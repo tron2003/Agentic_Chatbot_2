@@ -2,19 +2,38 @@ import type { UploadJob, UploadJobsResponse, UploadResponse } from './types';
 
 /**
  * File types the document library accepts. Keep in step with SUPPORTED_EXTENSIONS
- * in src/agentic_chatbot/utils/document_loader.py: the server rejects anything else.
+ * in src/agentic_chatbot/utils/document_loader.py: the server rejects anything else
+ * (tests/test_formats_and_images.py fails if the two lists differ).
  *
  * Documents come first because Windows shows this list in the file dialog's
  * "Custom Files" filter, and files not in it are hidden from the dialog.
  */
 export const UPLOAD_ACCEPT = [
-  '.pdf', '.docx', '.xlsx', '.xlsm', '.xls', '.csv', '.tsv', '.txt', '.md', '.markdown', '.rst', '.json', '.jsonl', '.xml',
+  '.pdf', '.docx', '.xlsx', '.xlsm', '.xls', '.pptx', '.odt', '.ods', '.odp', '.rtf', '.epub', '.eml',
+  '.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp',
+  '.csv', '.tsv', '.txt', '.md', '.markdown', '.rst', '.json', '.jsonl', '.xml',
   '.yaml', '.yml', '.toml', '.ini', '.cfg', '.log', '.sql', '.html', '.htm', '.css',
   '.py', '.js', '.ts', '.jsx', '.tsx', '.java', '.go', '.rs', '.c', '.cpp', '.h', '.hpp',
   '.rb', '.php', '.sh', '.bat', '.ps1', '.r', '.kt', '.swift', '.scala',
 ].join(',');
 
-export const UPLOAD_TYPES_LABEL = 'PDF, Word, Excel, CSV, text, Markdown, JSON and code';
+export const UPLOAD_TYPES_LABEL =
+  'PDF, Word, Excel, PowerPoint, OpenDocument, RTF, e-books, email, images, HTML, CSV, text, Markdown, JSON and code';
+
+const ACCEPTED = new Set(UPLOAD_ACCEPT.split(','));
+
+/** The file's extension, lower case with the dot (".pdf"), or "" when it has none. */
+export function extensionOf(name: string): string {
+  const match = /\.[^.\\/]+$/.exec(name);
+  return match ? match[0].toLowerCase() : '';
+}
+
+/** Why the library can't take this file, or null when it can. Checked before uploading, so the chip says why at once. */
+export function unsupportedReason(name: string): string | null {
+  const ext = extensionOf(name);
+  if (ACCEPTED.has(ext)) return null;
+  return `${name}: ${ext ? `${ext} files aren't` : "files without an extension aren't"} supported. You can add ${UPLOAD_TYPES_LABEL}.`;
+}
 
 // ── uploads with progress ─────────────────────────────────────────────────────
 

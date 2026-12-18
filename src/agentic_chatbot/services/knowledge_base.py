@@ -37,9 +37,11 @@ from agentic_chatbot.exception.exception import FileProcessingException, VectorS
 from agentic_chatbot.integrations.webhooks import emit_event
 from agentic_chatbot.services.doc_keywords import KEYWORDS_VERSION, extract_keywords
 from agentic_chatbot.services.file_storage import StorageError
+from agentic_chatbot.services.image_reader import is_image, read_image
 from agentic_chatbot.services.spreadsheets import is_spreadsheet, remove_copies, save_copy, warm_cache
 from agentic_chatbot.services.store import get_store
 from agentic_chatbot.services.untrusted import screen_chunks
+from agentic_chatbot.utils.document_formats import FormatError
 from agentic_chatbot.utils.document_loader import DocumentLoader
 from agentic_chatbot.utils.file_sniff import sniff_problem
 
@@ -132,7 +134,16 @@ class KnowledgeBase:
         cfg = config_section("rag")
         loader = DocumentLoader(int(cfg.get("chunk_size", 1000)), int(cfg.get("chunk_overlap", 150)))
         try:
-            chunks: list[Document] = await asyncio.to_thread(loader.load_documents, path)
+            if is_image(display_name):
+                # Gemini reads the image once; its text and description are indexed like a page.
+                chunks: list[Document] = loader.splitter.split_documents(await read_image(path, display_name))
+            else:
+                chunks = await asyncio.to_thread(loader.load_documents, path)
+        except FileProcessingException:
+            raise  # already says what went wrong (image reading)
+        except FormatError as exc:
+            raise FileProcessingException(f"Failed to parse {display_name}: {exc}",
+                                          public_message=f"{display_name} {exc}.") from exc
         except Exception as exc:
             raise FileProcessingException(
                 f"Failed to parse {display_name}: {exc}",

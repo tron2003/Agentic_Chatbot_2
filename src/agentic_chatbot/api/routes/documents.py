@@ -81,7 +81,8 @@ async def _check_upload(files: list[UploadFile], project_id: str | None) -> quot
 @router.post("/documents", response_model=UploadResponse, dependencies=[Depends(rate_limit)])
 async def upload_documents(files: list[UploadFile] = File(...),
                            project_id: str | None = Form(None, max_length=64)) -> UploadResponse:
-    """Upload files (PDF, text, Markdown, CSV, JSON, code) and index them for document Q&A.
+    """Upload files (PDF, Office, OpenDocument, e-books, email, HTML, images, text, CSV, JSON, code) and
+    index them for document Q&A. Images are read by Gemini first (services/image_reader.py).
     With ``project_id`` they belong to that project and only its chats can read them."""
     project_id = project_id or None
     allowance = await _check_upload(files, project_id)

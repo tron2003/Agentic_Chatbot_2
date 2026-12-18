@@ -1,4 +1,11 @@
-"""Load and chunk files for the knowledge base."""
+"""Load and chunk files for the knowledge base.
+
+PDF, Word and Excel use their libraries; PowerPoint, OpenDocument, RTF, email, HTML and EPUB
+use the standard library (utils/document_formats.py); images are read by Gemini at upload
+(services/image_reader.py, called by the knowledge base before this loader); everything else
+is read as text. Keep SUPPORTED_EXTENSIONS in step with UPLOAD_ACCEPT in frontend/src/lib/uploads.ts
+(tests/test_formats_and_images.py checks that they match).
+"""
 
 from __future__ import annotations
 
@@ -9,16 +16,23 @@ from pathlib import Path
 from langchain_core.documents import Document
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 
+from agentic_chatbot.utils.document_formats import LOADERS as FORMAT_LOADERS
+from agentic_chatbot.utils.document_formats import decode_text
+
 TEXT_EXTENSIONS = {
     ".txt", ".md", ".markdown", ".rst", ".csv", ".tsv", ".json", ".jsonl", ".xml", ".yaml", ".yml",
-    ".toml", ".ini", ".cfg", ".log", ".sql", ".html", ".htm", ".css",
+    ".toml", ".ini", ".cfg", ".log", ".sql", ".css",
     ".py", ".js", ".ts", ".jsx", ".tsx", ".java", ".go", ".rs", ".c", ".cpp", ".h", ".hpp",
     ".rb", ".php", ".sh", ".bat", ".ps1", ".r", ".kt", ".swift", ".scala",
 }
 PDF_EXTENSIONS = {".pdf"}
 EXCEL_EXTENSIONS = {".xlsx", ".xlsm", ".xls"}  # openpyxl; old binary .xls needs xlrd
 WORD_EXTENSIONS = {".docx"}  # needs python-docx; old binary .doc isn't supported
-SUPPORTED_EXTENSIONS = TEXT_EXTENSIONS | PDF_EXTENSIONS | EXCEL_EXTENSIONS | WORD_EXTENSIONS
+# PowerPoint, OpenDocument, RTF, email, HTML, EPUB: standard library only (utils/document_formats.py)
+FORMAT_EXTENSIONS = set(FORMAT_LOADERS)
+IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"}  # read by Gemini (services/image_reader.py)
+SUPPORTED_EXTENSIONS = (TEXT_EXTENSIONS | PDF_EXTENSIONS | EXCEL_EXTENSIONS | WORD_EXTENSIONS
+                        | FORMAT_EXTENSIONS | IMAGE_EXTENSIONS)
 
 
 def _cell_text(value: object) -> str:
@@ -152,13 +166,11 @@ class DocumentLoader:
             return _load_excel(path)
         if ext in WORD_EXTENSIONS:
             return _load_word(path)
-        raw = path.read_bytes()
-        for encoding in ("utf-8", "utf-8-sig", "latin-1"):
-            try:
-                text = raw.decode(encoding)
-                break
-            except UnicodeDecodeError:
-                continue
+        if ext in FORMAT_LOADERS:
+            return FORMAT_LOADERS[ext](path)
+        if ext in IMAGE_EXTENSIONS:
+            raise ValueError("images are read by services/image_reader.py, not by the document loader")
+        text = decode_text(path.read_bytes())
         if "\x00" in text[:2000]:
             return []  # binary file with a text-looking extension
         return [Document(page_content=text, metadata={})] if text.strip() else []

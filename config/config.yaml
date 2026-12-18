@@ -162,6 +162,17 @@ research:
   claim_check: annotate
   claim_check_max_items: 8    # most flagged claims listed under a report
 
+images:
+  # Uploaded or pasted images (.png .jpg .jpeg .webp .gif .bmp) are read once by Gemini at upload: the
+  # text in them and a short description are indexed like a PDF page (services/image_reader.py).
+  # Each image is one call on Gemini's shared daily budget (LLM_DAILY_LIMITS). off = refuse images.
+  reader: ${IMAGE_READER:-gemini}
+  model: ${IMAGE_MODEL:-gemini-flash-lite-latest}
+  api_key: ${GEMINI_API_KEY}
+  max_side: 1600            # long edge sent to Gemini, in pixels (screenshots stay readable)
+  max_pixels: 40000000      # bigger images are refused (decompression bombs)
+  timeout: 60               # seconds for one image
+
 memory:
   # Short-term memory: the conversation in this thread (LangGraph checkpointer).
   context_tokens: 3000          # most recent messages sent to the model each turn, by token count

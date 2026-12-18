@@ -13,6 +13,9 @@ services:
   db:
     image: pgvector/pgvector:pg17
     restart: unless-stopped
+    # Postgres builds big HNSW indexes in parallel through /dev/shm; Docker's default 64 MB fails with
+    # "could not resize shared memory segment" (services/vector_index.py, scripts/bench_hnsw.py).
+    shm_size: 1g
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-chatbot}
       POSTGRES_USER: ${POSTGRES_USER:-chatbot}

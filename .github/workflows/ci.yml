@@ -50,7 +50,7 @@ jobs:
         run: pytest -rs
       - name: Postgres tests really ran (not skipped)
         run: |
-          pytest -q -k postgres -rs tests/test_app_state.py tests/test_phase2_runtime.py | tee pg.txt
+          pytest -q -k postgres -rs tests/test_app_state.py tests/test_phase2_runtime.py tests/test_migrations_and_hnsw.py | tee pg.txt
           if grep -q "skipped" pg.txt; then echo "::error::Postgres tests were skipped"; exit 1; fi
 
   retrieval:

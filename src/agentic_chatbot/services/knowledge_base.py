@@ -35,6 +35,7 @@ from agentic_chatbot.core.settings import config_section
 from agentic_chatbot.core.tenancy import ALL_USERS, LOCAL_USER, as_user, owner_filter
 from agentic_chatbot.exception.exception import FileProcessingException, VectorStoreException
 from agentic_chatbot.integrations.webhooks import emit_event
+from agentic_chatbot.services import vector_index
 from agentic_chatbot.services.doc_keywords import KEYWORDS_VERSION, extract_keywords
 from agentic_chatbot.services.file_storage import StorageError
 from agentic_chatbot.services.image_reader import is_image, read_image
@@ -319,20 +320,26 @@ class KnowledgeBase:
 
         await ensure_embeddings_ready()
         store = await asyncio.to_thread(get_vector_store)
+        # On Postgres, the collection's HNSW index (services/vector_index.py); else, or until it's built, PGVector.
+        target = await asyncio.to_thread(vector_index.searcher, store)
         extra = {"filter": _vector_filter(store, scope.doc_ids)} if scope is not None else {}
         queries = list(dict.fromkeys(q.strip() for q in (query, *extra_queries) if q and q.strip()))
         results: list[list[Document]] = []
+        search_args = dict(k=candidates, fetch_k=max(int(cfg.get("fetch_k", 24)), candidates * 2),
+                           lambda_mult=float(cfg.get("lambda_mult", 0.6)), what="searching your documents", **extra)
         for q in queries:
             try:
-                results.append(await run_embedding(
-                    store.max_marginal_relevance_search,
-                    q,
-                    k=candidates,
-                    fetch_k=max(int(cfg.get("fetch_k", 24)), candidates * 2),
-                    lambda_mult=float(cfg.get("lambda_mult", 0.6)),
-                    what="searching your documents",
-                    **extra,
-                ))
+                try:
+                    results.append(await run_embedding(target.max_marginal_relevance_search, q, **search_args))
+                except EmbeddingTimeout:
+                    raise
+                except Exception as exc:
+                    if target is store:
+                        raise
+                    logger.warning("HNSW search failed (%s); using PGVector's search", exc)
+                    vector_index.forget(store.collection_name)
+                    target = store
+                    results.append(await run_embedding(store.max_marginal_relevance_search, q, **search_args))
             except EmbeddingTimeout:
                 raise
             except Exception as exc:

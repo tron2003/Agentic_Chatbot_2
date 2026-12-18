@@ -108,6 +108,14 @@ def provider_config(provider: str) -> dict[str, Any]:
 _provider_config = provider_config  # old name
 
 
+def request_limit(provider: str) -> int:
+    """``max_request_tokens`` for a provider on the server's key (0 = no limit), e.g. Groq's free tier."""
+    try:
+        return max(0, int((provider_config(provider) or {}).get("max_request_tokens") or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
 def default_model(provider: str, role: Role = "main") -> str:
     """Model name from config.yaml / .env for this provider."""
     block = provider_config(provider)
@@ -269,11 +277,13 @@ def _cached_chain(provider: str, model: str, fallbacks: tuple[str, ...], role: R
     from agentic_chatbot.components.resilient_llm import Candidate, FallbackChatModel
 
     retries = 0 if fallbacks else None
-    candidates = [Candidate(provider, model, build_llm(provider, model, role, retries=retries))]
+    candidates = [Candidate(provider, model, build_llm(provider, model, role, retries=retries),
+                            max_request_tokens=request_limit(provider))]
     for name in fallbacks:
         fb_model = default_model(name, role) or default_model(name, "main")
         try:
-            candidates.append(Candidate(name, fb_model, build_llm(name, fb_model, role, retries=0)))
+            candidates.append(Candidate(name, fb_model, build_llm(name, fb_model, role, retries=0),
+                                        max_request_tokens=request_limit(name)))
         except LLMConfigError as exc:
             logger.warning("Fallback provider %s skipped: %s", name, exc.error_message)
     logger.info("LLM chain ready", extra={"role": role, "chain": [c.name for c in candidates]})

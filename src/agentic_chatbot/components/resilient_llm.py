@@ -89,14 +89,25 @@ def _retry_after(exc: BaseException) -> float | None:
         return None
 
 
+_TOO_LARGE = ("request too large", "request entity too large", "context_length_exceeded",
+              "maximum context length", "reduce your message size", "prompt is too long")
+
+
 def classify(exc: BaseException) -> tuple[str, float | None]:
     """(kind, retry-after seconds). Kinds: rate_limit, timeout, unavailable, auth, missing_model,
-    bad_request, error. The first three are temporary."""
+    too_large, bad_request, error. The first three are temporary.
+
+    too_large: this request is bigger than the provider takes (Groq's free tier answers 413 "Request too large
+    ... tokens per minute (TPM): Limit 8000, Requested 31903"). Checked before rate_limit because Groq's body
+    says rate_limit_exceeded too, but waiting never helps: the same request is just as big in a minute.
+    Like bad_request it's the request, not the provider, so the provider's breaker isn't touched."""
     name = type(exc).__name__
     status = _status(exc)
     text = str(exc).lower()
     if isinstance(exc, (TimeoutError, asyncio.TimeoutError)) or "Timeout" in name:
         return "timeout", None
+    if status == 413 or any(s in text for s in _TOO_LARGE):
+        return "too_large", None
     if status == 429 or "RateLimit" in name or "rate limit" in text:
         return "rate_limit", _retry_after(exc)
     if status in (401, 403) or "Authentication" in name or "PermissionDenied" in name:
@@ -249,6 +260,20 @@ budget = DailyBudget()
 
 # ── the model ────────────────────────────────────────────────────────────────
 
+def request_tokens(messages: Sequence[BaseMessage], runnable: Any = None) -> int:
+    """About how many tokens a request is: messages (LangChain's 4-characters-a-token estimate, which also
+    counts tool calls) plus the JSON of any tools bound to ``runnable``. Also used by scripts/prompt_size.py."""
+    import json
+
+    from langchain_core.messages.utils import count_tokens_approximately
+
+    size = count_tokens_approximately(list(messages)) if messages else 0
+    tools = (getattr(runnable, "kwargs", None) or {}).get("tools") if runnable is not None else None
+    if tools:
+        size += len(json.dumps(tools, default=str)) // 4
+    return size
+
+
 @dataclass(frozen=True)
 class Candidate:
     provider: str                 # openrouter | groq | gemini | claude | …
@@ -257,6 +282,10 @@ class Candidate:
     breaker_key: str = ""         # defaults to the provider; users' keys get their own
     shared: bool = True           # on the server's keys: counts against the daily budget
     label: str = field(default="", compare=False)
+    # Largest request (estimated prompt + tool tokens) this provider takes on the server's key; 0 = no limit.
+    # Groq's free tier refuses anything over its 8,000 tokens a minute with a 413, so a bigger request
+    # (an agent turn with many tools and search results) goes straight to the next provider.
+    max_request_tokens: int = 0
 
     @property
     def key(self) -> str:
@@ -311,7 +340,26 @@ class FallbackChatModel(BaseChatModel):
         return FallbackChatModel(candidates=bound, own_keys=self.own_keys)
 
     # ── choosing ──
-    async def _usable(self, c: Candidate, out: _Outcome) -> bool:
+    def _request_size(self, messages: list[BaseMessage]) -> int:
+        """Estimated tokens of a request: the messages plus the tool definitions bound to the model
+        (about 4 characters a token; only worked out when some provider has a size limit)."""
+        if not any(c.max_request_tokens for c in self.candidates):
+            return 0
+        return request_tokens(messages, self.candidates[0].runnable)
+
+    def _fits(self, c: Candidate, size: int, out: _Outcome) -> bool:
+        """False when the request is over the provider's size limit (only ever on the server's keys)."""
+        if not c.max_request_tokens or not c.shared or size <= c.max_request_tokens:
+            return True
+        out.skipped.append(f"{c.provider} (request about {size:,} tokens, limit {c.max_request_tokens:,})")
+        out.passed_over.append(c.provider)
+        out.reasons.append((c, "too_large"))
+        logger.info("Skipping %s: request about %d tokens, over its %d limit", c.name, size, c.max_request_tokens)
+        return False
+
+    async def _usable(self, c: Candidate, out: _Outcome, size: int = 0) -> bool:
+        if not self._fits(c, size, out):
+            return False
         if breakers.wait_seconds(c.key) > 0:
             kind = breakers.last_kind(c.key)
             out.skipped.append(f"{c.provider} (cooling down after {kind or 'errors'})")
@@ -343,7 +391,10 @@ class FallbackChatModel(BaseChatModel):
             return out.last  # not a capacity problem (e.g. too long for every model): report it as it is
         waits = [breakers.wait_seconds(c.key) for c in self.candidates]
         retry = int(min(waits)) if any(waits) else 60
-        if out.budget_out and not out.tried:
+        if not out.tried and out.reasons and all(kind == "too_large" for _, kind in out.reasons):
+            message = ("This question needs more text than the free models on this server accept. Start a new chat "
+                       "or ask something narrower, or add your own API key in Settings → Model.")
+        elif out.budget_out and not out.tried:
             retry = seconds_to_midnight_utc()
             message = ("Today's free model allowance on this server is used up. It resets at midnight UTC. "
                        "Add your own API key in Settings → Model to keep chatting now.")
@@ -369,10 +420,11 @@ class FallbackChatModel(BaseChatModel):
         call_kwargs = {**kwargs, **({"stop": stop} if stop else {})}
         timeout = _call_timeout()
         prompts = _Prompts(messages)
+        size = self._request_size(messages)
         async for _, out in self._rounds():
             out.transient = False
             for c in self.candidates:
-                if not await self._usable(c, out):
+                if not await self._usable(c, out, size):
                     continue
                 out.tried.append(c.provider)
                 if c.shared:
@@ -397,10 +449,11 @@ class FallbackChatModel(BaseChatModel):
         call_kwargs = {**kwargs, **({"stop": stop} if stop else {})}
         first_timeout = max(1.0, float(get_settings().llm_first_token_timeout_seconds))
         prompts = _Prompts(messages)
+        size = self._request_size(messages)
         async for _, out in self._rounds():
             out.transient = False
             for c in self.candidates:
-                if not await self._usable(c, out):
+                if not await self._usable(c, out, size):
                     continue
                 out.tried.append(c.provider)
                 if c.shared:

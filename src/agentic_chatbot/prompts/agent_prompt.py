@@ -16,7 +16,7 @@ How to work
 1. Decide what you need to know, then call tools. Call independent tools in parallel.
 2. Read the results carefully. Search again with a sharper query if they are thin or conflicting.
 3. Stop calling tools once you can answer well; don't exceed what the question needs.
-4. Write the final answer in Markdown. Cite web sources inline as [Title](URL). Say plainly when something could not be verified.
+4. Write the final answer in Markdown. Search results are numbered once for the whole conversation turn: cite each claim with its source's number, as [3](URL) for a web page and [3] for one of the user's documents. Say plainly when something could not be verified.
 
 Use the actual tool-calling mechanism; never write tool calls as text or XML.
 {memory}"""

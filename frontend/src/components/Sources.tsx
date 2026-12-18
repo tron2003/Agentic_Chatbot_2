@@ -21,7 +21,13 @@ export function Sources({ items }: { items: Source[] }) {
               {s.kind === 'doc' ? (
                 <span className="shrink-0 text-[12.5px] font-bold tabular-nums text-route-docs">{s.index ?? i + 1}</span>
               ) : (
-                <Globe className="size-3.5 shrink-0 text-route-agent" strokeWidth={1.6} />
+                <>
+                  {/* Numbered web sources (Deep research, agent look-ups) match the [n] in the answer. */}
+                  {s.index != null && (
+                    <span className="shrink-0 text-[12.5px] font-bold tabular-nums text-route-agent">{s.index}</span>
+                  )}
+                  <Globe className="size-3.5 shrink-0 text-route-agent" strokeWidth={1.6} />
+                </>
               )}
               <span className="min-w-0 truncate">{label}</span>
               {s.kind === 'web' && s.url ? <span className="shrink-0 text-faint">{hostname(s.url)}</span> : null}

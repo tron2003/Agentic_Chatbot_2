@@ -25,6 +25,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 from typing import Any
 
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage, ToolMessage
@@ -117,6 +118,25 @@ def _preview_items(found: list[dict], limit: int = 6) -> list[dict]:
     return [{"title": (s.get("title") or "")[:120], "url": s.get("url")} for s in found[:limit] if s.get("url") or s.get("title")]
 
 
+_MARKER = re.compile(r"^\[(\d{1,3})\](?= )", re.M)
+
+
+def _source_key(source: dict) -> str:
+    if source.get("url"):
+        return source["url"]
+    return f"doc:{source.get('doc_id') or source.get('title')}:{source.get('page')}:{source.get('chunk')}"
+
+
+def renumber(text: str, numbers: list[int]) -> str:
+    """Rewrite the "[1] ", "[2] "... that start a tool result's blocks to the turn's numbers.
+    Left alone unless the markers are exactly [1]..[k] for k ≤ the n sources found (fewer when the output
+    was cut short), so a tool whose text is shaped differently keeps its own text."""
+    found = [int(m.group(1)) for m in _MARKER.finditer(text)]
+    if not numbers or not found or found != list(range(1, len(found) + 1)) or len(found) > len(numbers):
+        return text
+    return _MARKER.sub(lambda m: f"[{numbers[int(m.group(1)) - 1]}]", text)
+
+
 def _sources_from(message: ToolMessage) -> list[dict]:
     artifact = message.artifact
     if isinstance(artifact, list):
@@ -152,12 +172,33 @@ class _Loop:
             "description": ((tool.description or "") if tool else "").strip()[:300],
         }
 
+    def number(self, found: list[dict]) -> list[int]:
+        """One numbering for the whole turn: every source gets the next number, and a page found again
+        keeps the number it got first. Returns each found source's number; new ones are added to sources."""
+        by_key = {_source_key(s): s["index"] for s in self.sources if s.get("index")}
+        numbers = []
+        for s in found:
+            key = _source_key(s)
+            if key in by_key:
+                numbers.append(by_key[key])
+                continue
+            index = len(self.sources) + 1
+            self.sources.append({**s, "index": index})
+            by_key[key] = index
+            numbers.append(index)
+        return numbers
+
     def record(self, call: dict[str, Any], result: ToolMessage, status: str | None = None) -> None:
-        """Timeline stop for a finished call, and its sources."""
+        """Timeline stop for a finished call, and its sources (numbered for the whole turn, see ``number``).
+
+        Web search and document search number their results [1], [2]... in each call, so two calls both had a
+        [1]. Their markers are rewritten to the turn's numbers, so a citation means one source and matches the
+        Sources list under the answer."""
         found = _sources_from(result)
-        fresh = [s for s in found if not s.get("url") or s["url"] not in self.seen_urls]
-        self.seen_urls.update(s["url"] for s in fresh if s.get("url"))
-        self.sources.extend(fresh)
+        numbers = self.number(found)
+        self.seen_urls.update(s["url"] for s in found if s.get("url"))
+        if found and isinstance(result.content, str):
+            result.content = renumber(result.content, numbers)
         preview = result.content if isinstance(result.content, str) else message_text(result.content)
         summary = f"{len(found)} result{'s' if len(found) != 1 else ''}" if found else preview[:280]
         step("tool", self.title(call["name"]), _describe_args(call.get("args") or {}),

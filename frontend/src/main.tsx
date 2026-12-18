@@ -16,9 +16,12 @@ import '@fontsource/shippori-mincho-b1/latin-500.css';
 import '@fontsource/shippori-mincho-b1/latin-600.css';
 import App from './App';
 import './index.css';
+import { registerServiceWorker } from './lib/pwa';
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <App />
   </StrictMode>,
 );
+
+registerServiceWorker();

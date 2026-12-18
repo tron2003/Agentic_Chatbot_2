@@ -38,7 +38,7 @@ function SheetLayer({ onClose, labelledBy, width = 'max-w-[420px]', initialFocus
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
         exit={{ opacity: 0 }}
-        className="fixed inset-0 z-40 bg-scrim"
+        className="fixed inset-0 z-(--z-sheet-scrim) bg-scrim"
         onClick={onClose}
         aria-hidden
       />
@@ -53,7 +53,7 @@ function SheetLayer({ onClose, labelledBy, width = 'max-w-[420px]', initialFocus
         exit={{ x: '100%' }}
         transition={{ duration: 0.45, ease: SHEET_EASE }}
         className={cn(
-          'fixed inset-y-0 right-0 z-50 flex w-full flex-col border-l border-line sheet shadow-lift outline-none',
+          'fixed inset-y-0 right-0 z-(--z-sheet) flex w-full flex-col border-l border-line sheet shadow-lift outline-none',
           width,
           className,
         )}

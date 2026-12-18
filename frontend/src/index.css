@@ -137,6 +137,23 @@
   }
 }
 
+/*
+  Stacking order, one place for every layer (lowest first). Use as z-(--z-name), never a bare number:
+  each new panel used to pick its own (z-[55], z-[65], z-[70]…) and it was guesswork which one won.
+*/
+:root {
+  --z-raised: 10;        /* above its siblings: the main column, the composer's drop zone, an open menu */
+  --z-topbar: 20;
+  --z-sidebar-scrim: 30; /* phones: the dimmed page behind the open sidebar */
+  --z-sidebar: 40;
+  --z-sheet-scrim: 40;   /* side panels (library, memory, connections) and their scrim */
+  --z-sheet: 50;
+  --z-settings: 55;      /* the Settings window: above sheets it can open from */
+  --z-toast: 60;         /* toasts stay visible over sheets and Settings */
+  --z-dialog: 65;        /* dialogs, including ones opened from Settings */
+  --z-blocking: 70;      /* the access-key prompt: nothing works until it's answered */
+}
+
 @theme {
   --color-bg: var(--bg);
   --color-raised: var(--bg-raised);
@@ -168,6 +185,14 @@
 
   --radius-control: var(--r-control);
   --shadow-lift: var(--shadow-lift);
+
+  /* Type scale (design-system audit): text-caption … text-title instead of text-[13px] and friends.
+     New components use these; existing ones move over when they're touched. */
+  --text-caption: 12px;
+  --text-small: 13px;
+  --text-ui: 14px;
+  --text-body: 15px;
+  --text-title: 19px;
 
   --animate-chip-in: chip-in 260ms ease-out;
   @keyframes chip-in {

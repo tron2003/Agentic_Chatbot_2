@@ -13,7 +13,7 @@ export function TopBar({ sidebarOpen, onToggleSidebar, onOpenLibrary }: { sideba
     'inline-flex h-9 items-center gap-1.5 rounded-control border border-line-strong/70 px-3.5 text-[13px] text-muted transition-colors duration-300 hover:border-line-strong hover:text-ink';
 
   return (
-    <header className="pointer-events-none absolute inset-x-0 top-0 z-20">
+    <header className="pointer-events-none absolute inset-x-0 top-0 z-(--z-topbar)">
       <div className={cn('pointer-events-auto flex min-h-[68px] items-center gap-3 px-4 sm:px-8', title && 'border-b border-line/70')}>
         {!sidebarOpen && (
           <button type="button" onClick={onToggleSidebar} className="rounded-[10px] p-2 text-muted transition-colors hover:bg-ink/[0.05] hover:text-ink" aria-label="Open sidebar">

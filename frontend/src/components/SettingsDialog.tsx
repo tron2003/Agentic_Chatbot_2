@@ -177,7 +177,7 @@ export function SettingsDialog({ open, onClose, section, onSection, theme, onThe
       onClose={onClose}
       labelledBy="settings-title"
       initialFocus="container"
-      layer="z-[55]"
+      layer="z-(--z-settings)"
       className="flex h-[min(660px,92vh)] max-w-[940px] flex-col overflow-hidden sm:flex-row"
     >
       <nav className="flex shrink-0 flex-col border-b border-line bg-sunk sm:w-[232px] sm:border-b-0 sm:border-r" aria-label="Settings sections">

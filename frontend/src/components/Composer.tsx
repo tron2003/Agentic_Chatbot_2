@@ -236,7 +236,7 @@ export const Composer = memo(
         )}
       >
         {dragging && (
-          <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center gap-2 rounded-[22px] bg-raised/90 text-[14.5px] font-medium text-accent">
+          <div className="pointer-events-none absolute inset-0 z-(--z-raised) flex items-center justify-center gap-2 rounded-[22px] bg-raised/90 text-[14.5px] font-medium text-accent">
             <Upload className="size-4" /> Drop files to add them to your library
           </div>
         )}

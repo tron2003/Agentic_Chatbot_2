@@ -18,7 +18,7 @@ interface DialogProps {
   onClose?: () => void;
   labelledBy: string;
   initialFocus?: InitialFocus;
-  /** Stacking order of the whole layer, e.g. z-[65]. */
+  /** Stacking order of the whole layer, e.g. z-(--z-dialog). */
   layer?: string;
   /** Size and shape of the panel. */
   className?: string;
@@ -29,7 +29,7 @@ export function Dialog({ open, ...props }: DialogProps) {
   return <AnimatePresence>{open && <DialogLayer key="dialog" {...props} />}</AnimatePresence>;
 }
 
-function DialogLayer({ onClose, labelledBy, initialFocus, layer = 'z-[65]', className, children }: Omit<DialogProps, 'open'>) {
+function DialogLayer({ onClose, labelledBy, initialFocus, layer = 'z-(--z-dialog)', className, children }: Omit<DialogProps, 'open'>) {
   const ref = useRef<HTMLDivElement>(null);
   const present = useIsPresent();
   useFocusTrap(ref, present, { initialFocus, onEscape: onClose });

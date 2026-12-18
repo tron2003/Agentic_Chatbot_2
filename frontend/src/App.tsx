@@ -91,9 +91,9 @@ function Shell() {
         theme={choice}
         onCycleTheme={cycle}
       />
-      <main className={cn('relative z-10 h-full transition-[margin] duration-500 ease-out', sidebarOpen && 'lg:ml-[272px]')}>
+      <main className={cn('relative z-(--z-raised) h-full transition-[margin] duration-500 ease-out', sidebarOpen && 'lg:ml-[272px]')}>
         <TopBar sidebarOpen={sidebarOpen} onToggleSidebar={() => setSidebarOpen(true)} onOpenLibrary={() => setLibraryOpen(true)} />
-        <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex justify-center">
+        <div className="pointer-events-none absolute inset-x-0 top-0 z-(--z-raised) flex justify-center">
           <div className="pointer-events-auto">
             <SetupBanner />
           </div>

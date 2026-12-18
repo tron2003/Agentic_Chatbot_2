@@ -105,7 +105,7 @@ export function AccountMenu({ onOpenLibrary, onOpenMemory, onOpenSettings, theme
           ref={menu}
           role="menu"
           aria-label="Account and tools"
-          className="settle-in absolute inset-x-0 bottom-full z-10 mb-2 rounded-2xl border border-line bg-raised p-1.5 shadow-lift"
+          className="settle-in absolute inset-x-0 bottom-full z-(--z-raised) mb-2 rounded-2xl border border-line bg-raised p-1.5 shadow-lift"
         >
           {accounts && user?.email ? <p className="truncate px-3 pb-1.5 pt-1 text-[12.5px] text-faint">{user.email}</p> : null}
           <Item icon={<Library className="size-4 text-route-docs" strokeWidth={1.6} />} label="Document library" detail={documents.length ? `${documents.length} ${documents.length === 1 ? 'file' : 'files'}` : undefined} onSelect={choose(onOpenLibrary)} />

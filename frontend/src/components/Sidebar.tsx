@@ -235,13 +235,13 @@ export function Sidebar({
   return (
     <>
       <div
-        className={cn('fixed inset-0 z-30 bg-scrim transition-opacity duration-500 lg:hidden', open ? 'opacity-100' : 'pointer-events-none opacity-0')}
+        className={cn('fixed inset-0 z-(--z-sidebar-scrim) bg-scrim transition-opacity duration-500 lg:hidden', open ? 'opacity-100' : 'pointer-events-none opacity-0')}
         onClick={onClose}
         aria-hidden
       />
       <aside
         className={cn(
-          'fixed inset-y-0 left-0 z-40 flex w-[272px] flex-col overflow-hidden border-r border-line bg-sunk transition-transform duration-500 ease-out',
+          'fixed inset-y-0 left-0 z-(--z-sidebar) flex w-[272px] flex-col overflow-hidden border-r border-line bg-sunk transition-transform duration-500 ease-out',
           open ? 'translate-x-0' : '-translate-x-full',
         )}
         aria-label="Conversations"

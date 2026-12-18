@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { KeyRound, X } from 'lucide-react';
+import { Button } from '@/components/ui/Button';
 import { Dialog } from '@/components/ui/Dialog';
 import { useChat } from '@/lib/chat-store';
 import { cn } from '@/lib/utils';
@@ -8,7 +9,7 @@ import { cn } from '@/lib/utils';
 export function Toasts() {
   const { toasts, dismissToast } = useChat();
   return (
-    <div className="pointer-events-none fixed inset-x-0 bottom-28 z-[60] flex flex-col items-center gap-2 px-4" role="status" aria-live="polite">
+    <div className="pointer-events-none fixed inset-x-0 bottom-28 z-(--z-toast) flex flex-col items-center gap-2 px-4" role="status" aria-live="polite">
       <AnimatePresence initial={false}>
         {toasts.map((t) => (
           <motion.div
@@ -40,7 +41,7 @@ export function ApiKeyDialog() {
   const inputRef = useRef<HTMLInputElement>(null);
   // No onClose: the app can't work without the key, so Escape and the scrim don't dismiss it.
   return (
-    <Dialog open={needsApiKey} labelledBy="key-title" initialFocus={inputRef} layer="z-[70]" className="max-w-[400px] p-5">
+    <Dialog open={needsApiKey} labelledBy="key-title" initialFocus={inputRef} layer="z-(--z-blocking)" className="max-w-[400px] p-5">
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -61,9 +62,9 @@ export function ApiKeyDialog() {
           autoComplete="current-password"
           className="mt-4 w-full rounded-xl border border-line bg-raised px-3 py-2.5 text-[15px] text-ink outline-none focus:border-line-strong"
         />
-        <button type="submit" disabled={!value.trim()} className="mt-4 w-full rounded-xl bg-accent py-2.5 text-[14.5px] font-semibold text-accent-ink disabled:opacity-40">
+        <Button type="submit" variant="primary" block disabled={!value.trim()} className="mt-4">
           Unlock
-        </button>
+        </Button>
       </form>
     </Dialog>
   );

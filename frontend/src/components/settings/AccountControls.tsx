@@ -47,6 +47,9 @@ export function AccountControls({ minPassword = 12 }: { minPassword?: number }) 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  // Accounts made with Google have no password: they confirm changes by typing their email (services/account.py).
+  const noPassword = info?.user?.has_password === false;
+  const confirmLabel = noPassword ? 'Your email address, to confirm' : 'Current password';
 
   useEffect(() => {
     api.account().then(setInfo, () => undefined);
@@ -141,16 +144,20 @@ export function AccountControls({ minPassword = 12 }: { minPassword?: number }) 
         </form>
       )}
 
-      <Item icon={<KeyRound className="size-4" strokeWidth={1.6} />} title="Password" help="Changing it signs out every other device.">
+      <Item
+        icon={<KeyRound className="size-4" strokeWidth={1.6} />}
+        title={noPassword ? 'Set a password' : 'Password'}
+        help={noPassword ? 'You sign in with Google. A password lets you sign in with your email too.' : 'Changing it signs out every other device.'}
+      >
         <button type="button" className={action} onClick={() => toggle('password')} aria-expanded={open === 'password'}>
-          Change
+          {noPassword ? 'Set' : 'Change'}
         </button>
       </Item>
       {open === 'password' && (
         <form onSubmit={savePassword} className={formBox}>
           <label className="grid gap-1.5 text-[13.5px] font-medium text-ink">
-            Current password
-            <input className={field} type="password" required autoComplete="current-password" value={current} onChange={(e) => setCurrent(e.target.value)} />
+            {confirmLabel}
+            <input className={field} type={noPassword ? 'email' : 'password'} required autoComplete={noPassword ? 'email' : 'current-password'} value={current} onChange={(e) => setCurrent(e.target.value)} />
           </label>
           <label className="grid gap-1.5 text-[13.5px] font-medium text-ink">
             New password
@@ -198,8 +205,8 @@ export function AccountControls({ minPassword = 12 }: { minPassword?: number }) 
             Everything in this account is removed straight away. Download your data first if you want a copy.
           </p>
           <label className="grid gap-1.5 text-[13.5px] font-medium text-ink">
-            Password
-            <input className={field} type="password" required autoComplete="current-password" value={current} onChange={(e) => setCurrent(e.target.value)} />
+            {noPassword ? confirmLabel : 'Password'}
+            <input className={field} type={noPassword ? 'email' : 'password'} required autoComplete={noPassword ? 'email' : 'current-password'} value={current} onChange={(e) => setCurrent(e.target.value)} />
           </label>
           <label className="grid gap-1.5 text-[13.5px] font-medium text-ink">
             Type DELETE to confirm

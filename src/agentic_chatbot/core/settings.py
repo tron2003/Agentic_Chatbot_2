@@ -182,6 +182,10 @@ class Settings(BaseSettings):
     auth_rate_limit_per_minute: int = 10     # sign-in, sign-up and reset attempts per IP
     public_url: str = ""                     # base URL in emailed links; empty: taken from the request
     contact_email: str = ""                  # shown on the Privacy, Terms and account-deletion pages
+    # "Continue with Google" (services/google_auth.py): a Google Cloud OAuth client of type Web application, with
+    # <site>/api/auth/google/callback as an authorised redirect URI. Off while either is empty.
+    google_client_id: str = ""
+    google_client_secret: str = ""
     # Email for verification and password-reset links. Without SMTP_HOST they're written to the log (development).
     smtp_host: str = ""
     smtp_port: int = 587

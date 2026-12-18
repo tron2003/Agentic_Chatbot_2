@@ -57,6 +57,12 @@ services:
         sync: false                # the same address as PUBLIC_URL (the UI is served from the API's origin)
       - key: CONTACT_EMAIL
         sync: false                # shown on /privacy, /terms and /delete-account
+      # "Continue with Google": a Google Cloud OAuth client (Web application) whose authorised redirect URI is
+      # https://reittia.onrender.com/api/auth/google/callback. Leave empty to keep it off.
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false
 
       # ── Database (Neon) ──────────────────────────────────────────────────────
       - key: DB_URI

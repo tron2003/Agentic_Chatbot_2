@@ -24,6 +24,29 @@ export interface AuthConfig {
   email_delivery?: 'brevo' | 'smtp' | 'log';
   /** Shown on the Privacy, Terms and account-deletion pages (CONTACT_EMAIL). */
   contact_email?: string | null;
+  /** "Continue with Google" is set up (GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET on the server). */
+  google?: boolean;
+}
+
+/** Where "Continue with Google" goes: a full page load, since Google's page can't open inside a fetch. */
+export function googleStartUrl(next = '/'): string {
+  const safe = next.startsWith('/') && !next.startsWith('//') ? next : '/';
+  return `/api/auth/google/start?next=${encodeURIComponent(safe)}`;
+}
+
+const GOOGLE_ERRORS: Record<string, string> = {
+  cancelled: 'Google sign-in was cancelled.',
+  expired: 'That sign-in took too long or was opened in another browser. Try again.',
+  unverified: 'Google hasn’t verified that email address, so it can’t be used to sign in here.',
+  signup_closed: 'New accounts are invite-only on this server.',
+  failed: 'Google sign-in didn’t work this time. Try again, or use your email and password.',
+};
+
+/** The message for /signin?google_error=…, which the server sends back when Google sign-in fails. */
+export function googleErrorFromUrl(search = window.location.search): string | null {
+  const code = new URLSearchParams(search).get('google_error');
+  if (!code) return null;
+  return GOOGLE_ERRORS[code] ?? GOOGLE_ERRORS.failed;
 }
 
 /** Public pages anyone can open, signed in or not (the store listing links to /delete-account). */

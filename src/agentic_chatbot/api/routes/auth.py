@@ -2,15 +2,21 @@
 
 from __future__ import annotations
 
+import logging
+from urllib.parse import urlencode
+
 from fastapi import APIRouter, HTTPException, Request, Response, status
+from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 
 from agentic_chatbot.api.security import limiter
 from agentic_chatbot.core.settings import get_settings
 from agentic_chatbot.core.tenancy import LOCAL_USER
-from agentic_chatbot.services import auth
+from agentic_chatbot.services import auth, google_auth
 from agentic_chatbot.services.auth import SESSION_COOKIE, public_user
 from agentic_chatbot.services.email_sender import delivery as email_delivery
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -79,7 +85,7 @@ async def config():
             "email_verification": s.auth_require_email_verification, "app_name": s.app_name,
             "min_password": auth.MIN_PASSWORD, "contact_email": s.contact_email or None,
             # "log": no email service, so links are written to the backend's log instead of emailed.
-            "email_delivery": email_delivery()}
+            "email_delivery": email_delivery(), "google": google_auth.google_enabled()}
 
 
 @router.get("/me")
@@ -152,3 +158,56 @@ async def reset(body: ResetIn, request: Request, response: Response):
     user, token = await auth.reset_password(body.token, body.password)
     _set_cookie(request, response, token)
     return {"user": public_user(user)}
+
+
+# ── Google sign-in (services/google_auth.py): full-page redirects, not fetch calls ──
+
+def _google_redirect_uri(request: Request) -> str:
+    """Must match an authorised redirect URI in the Google Cloud client exactly. PUBLIC_URL when set (also the
+    way to use the Vite dev server: PUBLIC_URL=http://localhost:3000, which proxies /api), else this server."""
+    base = (get_settings().public_url or str(request.base_url)).rstrip("/")
+    return base + google_auth.CALLBACK_PATH
+
+
+def _back_to_signin(code: str) -> RedirectResponse:
+    response = RedirectResponse(f"/signin?{urlencode({'google_error': code})}", status_code=status.HTTP_303_SEE_OTHER)
+    response.delete_cookie(google_auth.FLOW_COOKIE, path=google_auth.FLOW_PATH)
+    return response
+
+
+@router.get("/google/start", include_in_schema=False)
+async def google_start(request: Request, next: str = "/"):
+    if not google_auth.google_enabled():
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Google sign-in isn't set up on this server.")
+    _throttle(request)
+    url, flow = google_auth.start(_google_redirect_uri(request), next)
+    response = RedirectResponse(url, status_code=status.HTTP_303_SEE_OTHER)
+    # SameSite=Lax: sent on Google's top-level redirect back to us, never on cross-site subrequests.
+    response.set_cookie(google_auth.FLOW_COOKIE, flow, max_age=google_auth.FLOW_SECONDS, httponly=True,
+                        secure=get_settings().is_production or request.url.scheme == "https", samesite="lax",
+                        path=google_auth.FLOW_PATH)
+    return response
+
+
+@router.get("/google/callback", include_in_schema=False)
+async def google_callback(request: Request, code: str = "", state: str = "", error: str = ""):
+    if not google_auth.google_enabled():
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Google sign-in isn't set up on this server.")
+    _throttle(request)
+    try:
+        flow = google_auth.check_callback(request.cookies.get(google_auth.FLOW_COOKIE), state, error)
+        if not code:
+            raise google_auth.GoogleAuthError("failed", "no code")
+        claims = await google_auth.exchange(code, flow, _google_redirect_uri(request))
+        user, token = await auth.google_sign_in(str(claims["sub"]), str(claims["email"]), str(claims.get("name") or ""))
+    except google_auth.GoogleAuthError as exc:
+        logger.info("Google sign-in stopped: %s", exc)
+        return _back_to_signin(exc.code)
+    except auth.AuthError as exc:
+        logger.info("Google sign-in refused: %s", exc)
+        return _back_to_signin("signup_closed" if exc.error_code == "SIGNUP_CLOSED" else "failed")
+    response = RedirectResponse(flow.next, status_code=status.HTTP_303_SEE_OTHER)
+    response.delete_cookie(google_auth.FLOW_COOKIE, path=google_auth.FLOW_PATH)
+    _set_cookie(request, response, token)
+    logger.info("Signed in with Google", extra={"user_id": user["id"]})
+    return response

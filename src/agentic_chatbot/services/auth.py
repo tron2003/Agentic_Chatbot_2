@@ -114,7 +114,9 @@ def check_password(password: str) -> None:
 
 def public_user(user: dict[str, Any]) -> dict[str, Any]:
     return {"id": user["id"], "email": user["email"], "name": user.get("name") or "",
-            "is_admin": bool(user.get("is_admin")), "email_verified": bool(user.get("email_verified_at"))}
+            "is_admin": bool(user.get("is_admin")), "email_verified": bool(user.get("email_verified_at")),
+            # False for accounts made with Google: they confirm account changes with their email instead.
+            "has_password": bool(user.get("password_hash")), "google": bool(user.get("google_sub"))}
 
 
 def _base_url(request_base: str) -> str:
@@ -239,6 +241,53 @@ async def sign_up(email: str, password: str, name: str, base_url: str) -> tuple[
     if needs_email:
         await _send_link(user, VERIFY, base_url)
         return user, None
+    return user, await start_session(user["id"])
+
+
+async def google_sign_in(sub: str, email: str, name: str) -> tuple[dict, str]:
+    """Sign in with a Google account whose email Google has verified (services/google_auth.py checks that).
+
+    1. An account already linked to this Google account (``google_sub``) signs in.
+    2. Else an account with the same email gets linked: Google proved the person owns that address, which is
+       what the emailed confirmation link proves for a password account. It counts as confirmed from now on.
+    3. Else a new account, already confirmed, with no password (if sign-up is open, or it's the first account).
+    """
+    settings = get_settings()
+    store = get_store()
+    user = await store.get_user_by_google_sub(sub)
+    if user is None:
+        email = clean_email(email)
+        user = await store.get_user_by_email(email)
+        if user is not None:
+            changes: dict[str, Any] = {"google_sub": sub}
+            if not user.get("email_verified_at"):
+                # Never confirmed: whoever chose that password may not own the address (someone can sign up with
+                # another person's email and wait). The real owner just proved it through Google, so the
+                # password and any sessions go; they can set a password later with "forgot password".
+                changes.update(email_verified_at=utcnow(), password_hash="")
+                await store.delete_user_sessions(user["id"])
+            user = await store.update_user(user["id"], **changes) or user
+            logger.info("Google account linked to an existing account", extra={"user_id": user["id"]})
+        else:
+            first = await store.count_users() == 0
+            if not first and not settings.auth_signup_open:
+                raise AuthError("SIGNUP_CLOSED", "New accounts are invite-only on this server.", 403)
+            user = await store.create_user({
+                "id": f"u_{uuid.uuid4().hex[:20]}", "email": email, "name": (name or "").strip()[:80],
+                "password_hash": "", "is_admin": first, "email_verified_at": utcnow(), "google_sub": sub,
+            })
+            if user is None:  # the same email signed up a moment ago: link that one, on the same terms as above
+                user = await store.get_user_by_email(email)
+                if user is None:
+                    raise AuthError("GOOGLE_FAILED", "Couldn't create the account. Try again.", 500)
+                changes = {"google_sub": sub}
+                if not user.get("email_verified_at"):
+                    changes.update(email_verified_at=utcnow(), password_hash="")
+                    await store.delete_user_sessions(user["id"])
+                user = await store.update_user(user["id"], **changes) or user
+            elif first:
+                await _claim_local_data(user["id"])
+            logger.info("Account created with Google", extra={"user_id": user["id"], "admin": first})
     return user, await start_session(user["id"])
 
 

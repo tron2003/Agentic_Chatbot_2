@@ -345,7 +345,16 @@ export interface Usage {
 
 /** GET /api/account: the signed-in user and what they may do with their account. */
 export interface AccountInfo {
-  user: { id: string; email: string; name: string; is_admin: boolean; email_verified: boolean } | null;
+  user: {
+    id: string;
+    email: string;
+    name: string;
+    is_admin: boolean;
+    email_verified: boolean;
+    /** False for an account made with Google: it confirms changes with its email address instead. */
+    has_password?: boolean;
+    google?: boolean;
+  } | null;
   can_delete: boolean;
   own_keys: { available: boolean; reason: string | null };
 }

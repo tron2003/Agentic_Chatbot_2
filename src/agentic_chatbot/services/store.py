@@ -114,6 +114,8 @@ class ChatStore(ABC):
     @abstractmethod
     async def get_user_by_email(self, email: str) -> dict | None: ...
     @abstractmethod
+    async def get_user_by_google_sub(self, sub: str) -> dict | None: ...
+    @abstractmethod
     async def count_users(self) -> int: ...
     @abstractmethod
     async def first_admin(self) -> dict | None: ...
@@ -386,6 +388,9 @@ class MemoryStore(ChatStore):
         email = email.lower()
         return deepcopy(next((u for u in self._users.values() if u["email"] == email), None))
 
+    async def get_user_by_google_sub(self, sub: str) -> dict | None:
+        return deepcopy(next((u for u in self._users.values() if sub and u.get("google_sub") == sub), None))
+
     async def count_users(self) -> int:
         return len(self._users)
 
@@ -608,6 +613,9 @@ _SCHEMA = [
         expires_at    TIMESTAMPTZ NOT NULL
     )""",
     "CREATE INDEX IF NOT EXISTS idx_chatbot_sessions_user ON chatbot_sessions (user_id)",
+    # Google sign-in (migration 0003 in migrated databases): the Google account's stable id, at most one user each.
+    "ALTER TABLE chatbot_users ADD COLUMN IF NOT EXISTS google_sub TEXT",
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_chatbot_users_google ON chatbot_users (google_sub) WHERE google_sub IS NOT NULL",
     """
     CREATE TABLE IF NOT EXISTS chatbot_auth_tokens (
         token_hash  TEXT PRIMARY KEY,
@@ -657,6 +665,21 @@ _SCHEMA = [
 ]
 
 
+async def _warn_if_behind(conn: Any) -> None:
+    """The database is managed by Alembic (core/migrate.py): say so loudly if it's behind this code."""
+    try:
+        from agentic_chatbot.core.migrate import head
+
+        cur = await conn.execute("SELECT version_num FROM alembic_version")
+        row = await cur.fetchone()
+        at, newest = (row or {}).get("version_num"), head()
+        if at != newest:
+            logger.warning("Database is at migration %s but this code expects %s. Run: "
+                           "python -m agentic_chatbot.core.migrate upgrade", at, newest)
+    except Exception as exc:  # noqa: BLE001 - a check, never a reason not to start
+        logger.info("Couldn't compare the database's migration with the code's: %s", exc)
+
+
 def _own(alias: str = "") -> tuple[str, tuple]:
     """SQL condition and parameters limiting rows to the current user (none for ALL_USERS)."""
     owner = owner_filter()
@@ -687,8 +710,14 @@ class PostgresStore(ChatStore):
             )
             await self._pool.open(wait=True, timeout=15)
             async with self._pool.connection() as conn:
-                for stmt in _SCHEMA:
-                    await conn.execute(stmt)
+                cur = await conn.execute("SELECT to_regclass('public.alembic_version') AS migrated")
+                migrated = (await cur.fetchone())["migrated"]
+                if migrated is None:
+                    # Never migrated (development, tests): create what's missing, as before Alembic.
+                    for stmt in _SCHEMA:
+                        await conn.execute(stmt)
+                else:
+                    await _warn_if_behind(conn)
             logger.info("Postgres chat store ready")
         except Exception as exc:
             # Stop the pool's background reconnect workers instead of leaking them.
@@ -886,11 +915,15 @@ class PostgresStore(ChatStore):
     # accounts
     async def create_user(self, user: dict) -> dict | None:
         rows = await self._fetch(
-            """INSERT INTO chatbot_users (id, email, name, password_hash, is_admin, email_verified_at)
-               VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (email) DO NOTHING RETURNING *""",
+            """INSERT INTO chatbot_users (id, email, name, password_hash, is_admin, email_verified_at, google_sub)
+               VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT (email) DO NOTHING RETURNING *""",
             (user["id"], user["email"].lower(), user.get("name") or "", user["password_hash"],
-             bool(user.get("is_admin")), user.get("email_verified_at")),
+             bool(user.get("is_admin")), user.get("email_verified_at"), user.get("google_sub")),
         )
+        return rows[0] if rows else None
+
+    async def get_user_by_google_sub(self, sub: str) -> dict | None:
+        rows = await self._fetch("SELECT * FROM chatbot_users WHERE google_sub = %s", (sub,)) if sub else []
         return rows[0] if rows else None
 
     async def get_user(self, user_id: str) -> dict | None:
@@ -909,7 +942,7 @@ class PostgresStore(ChatStore):
         rows = await self._fetch("SELECT * FROM chatbot_users WHERE is_admin ORDER BY created_at LIMIT 1")
         return rows[0] if rows else None
 
-    _USER_FIELDS = ("name", "password_hash", "is_admin", "email_verified_at")
+    _USER_FIELDS = ("name", "password_hash", "is_admin", "email_verified_at", "google_sub")
 
     async def update_user(self, user_id: str, **fields: Any) -> dict | None:
         cols = [k for k in fields if k in self._USER_FIELDS]

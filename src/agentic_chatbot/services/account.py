@@ -43,6 +43,12 @@ async def _user(user_id: str) -> dict[str, Any]:
 
 
 async def _check_password(user: dict[str, Any], password: str) -> None:
+    """Confirm it's really them before a change. Accounts made with Google have no password: they type their
+    email address instead (the app says so when the user's ``has_password`` is false)."""
+    if not user.get("password_hash"):
+        if (password or "").strip().lower() != user["email"].lower():
+            raise AuthError("WRONG_CONFIRMATION", "Type your account's email address to confirm.", 403)
+        return
     if not auth.verify_password(password or "", user["password_hash"]):
         raise AuthError("WRONG_PASSWORD", "That password isn't right.", 403)
 

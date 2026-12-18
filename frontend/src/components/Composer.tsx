@@ -1,10 +1,16 @@
-import { forwardRef, memo, useCallback, useImperativeHandle, useRef, useState, type DragEvent, type KeyboardEvent } from 'react';
+import { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useRef, useState, type DragEvent, type KeyboardEvent } from 'react';
 import { ArrowUp, CircleAlert, CircleCheck, Loader2, Paperclip, Square, Telescope, Upload, X } from 'lucide-react';
 import { useChat } from '@/lib/chat-store';
 import { ensureJapaneseFont } from '@/lib/fonts';
+import { classifyClipboard, isFirefox, readClipboard } from '@/lib/paste';
 import type { Attachment } from '@/lib/types';
-import { progressLabel, UPLOAD_ACCEPT, UPLOAD_TYPES_LABEL, type UploadProgress } from '@/lib/uploads';
+import { progressLabel, unsupportedReason, UPLOAD_ACCEPT, UPLOAD_TYPES_LABEL, type UploadProgress } from '@/lib/uploads';
 import { cn, formatBytes } from '@/lib/utils';
+
+// Ctrl+V with no text box focused goes to the composer that mounted last (there is one on screen at a time).
+let composerSeq = 0;
+let pasteOwner = 0;
+const EDITABLE = 'input, textarea, select, [contenteditable=""], [contenteditable="true"]';
 
 interface Pending {
   key: string;
@@ -66,8 +72,23 @@ export const Composer = memo(
 
     const maxMb = meta?.limits.max_upload_mb ?? 25;
     const addFiles = useCallback(
-      async (all: File[]) => {
-        if (!all.length) return;
+      async (picked: File[]) => {
+        if (!picked.length) return;
+        // Types the library can't read fail straight away too (pasted and dropped files skip the dialog's filter).
+        const unsupported = picked.filter((f) => unsupportedReason(f.name));
+        if (unsupported.length) {
+          setFiles((prev) => [
+            ...prev,
+            ...unsupported.map((f, i) => ({
+              key: `${Date.now()}-type-${i}-${f.name}`,
+              name: f.name,
+              status: 'error' as const,
+              error: unsupportedReason(f.name)!,
+            })),
+          ]);
+          toast(unsupported.length === 1 ? unsupportedReason(unsupported[0].name)! : `${unsupported.length} files aren't a supported type.`, 'error');
+        }
+        const all = picked.filter((f) => !unsupportedReason(f.name));
         // Files over the server's limit fail straight away, with the reason, instead of uploading for nothing.
         const tooBig = all.filter((f) => f.size > maxMb * 1024 * 1024);
         const list = all.filter((f) => f.size <= maxMb * 1024 * 1024);
@@ -107,6 +128,61 @@ export const Composer = memo(
       },
       [upload, maxMb, toast],
     );
+
+    // Ctrl+V: files, screenshots, big tables and long text become attachments; short text pastes as usual
+    // (lib/paste.ts). Returns true when it handled the paste, so the browser shouldn't paste too.
+    const firefoxNoted = useRef(false);
+    const handlePaste = useCallback(
+      (data: DataTransfer | null): boolean => {
+        const clip = readClipboard(data);
+        const decision = classifyClipboard(clip);
+        if (decision.kind === 'text') return false;
+        if (decision.note) toast(decision.note, 'info');
+        if (decision.kind === 'none') return true;
+        if (decision.reason === 'table') toast(`Added the pasted table as ${decision.files[0].name}, so you can ask for totals and comparisons.`, 'info');
+        if (decision.reason === 'long-text') toast(`Long text added as ${decision.files[0].name}, so the message stays short.`, 'info');
+        if (decision.reason === 'files' && clip.files.length === 1 && isFirefox() && !firefoxNoted.current) {
+          firefoxNoted.current = true;
+          toast('Firefox pastes only the first of several copied files. To add more at once, drop them here or use Attach.', 'info');
+        }
+        void addFiles(decision.files);
+        return true;
+      },
+      [addFiles, toast],
+    );
+
+    // Paste with no text box focused (after clicking an empty part of the page) still reaches the composer.
+    const pasteRef = useRef(handlePaste);
+    pasteRef.current = handlePaste;
+    useEffect(() => {
+      const id = ++composerSeq;
+      pasteOwner = id;
+      const onPaste = (e: ClipboardEvent) => {
+        if (pasteOwner !== id || e.defaultPrevented) return;
+        const target = e.target instanceof Element ? e.target : null;
+        // The message box handles its own paste; other fields, and open dialogs, keep theirs.
+        if (target === textareaRef.current || target?.closest(EDITABLE) || document.querySelector('[role="dialog"]')) return;
+        if (pasteRef.current(e.clipboardData)) {
+          e.preventDefault();
+          return;
+        }
+        const pasted = e.clipboardData?.getData('text/plain') ?? '';
+        if (!pasted) return;
+        e.preventDefault();
+        setText((prev) => (prev ? `${prev}${prev.endsWith('\n') ? '' : '\n'}${pasted}` : pasted));
+        requestAnimationFrame(() => {
+          resize();
+          const el = textareaRef.current;
+          el?.focus();
+          el?.setSelectionRange(el.value.length, el.value.length);
+        });
+      };
+      document.addEventListener('paste', onPaste);
+      return () => {
+        document.removeEventListener('paste', onPaste);
+        if (pasteOwner === id) pasteOwner = 0;
+      };
+    }, []);
 
     const uploading = files.some((f) => f.status === 'uploading');
     const ready = files.filter((f) => f.status === 'ok' && f.doc).map((f) => f.doc!);
@@ -241,6 +317,9 @@ export const Composer = memo(
             resize();
           }}
           onKeyDown={onKeyDown}
+          onPaste={(e) => {
+            if (handlePaste(e.clipboardData)) e.preventDefault();
+          }}
           placeholder={
             serverDown
               ? 'Waiting for the server…'
@@ -276,7 +355,7 @@ export const Composer = memo(
                 uploading ? 'border-line-strong text-ink' : 'border-line text-muted',
               )}
               aria-label="Attach files to your document library"
-              title={`Attach files (${UPLOAD_TYPES_LABEL}). They're added to your document library so you can ask about them. You can also drop files here.`}
+              title={`Attach files (${UPLOAD_TYPES_LABEL}). They're added to your document library so you can ask about them. You can also drop files here, or paste them, a screenshot or a big table with Ctrl+V.`}
             >
               {uploading ? (
                 <Loader2 className="size-4 animate-spin text-route-docs [animation-duration:1.6s]" strokeWidth={1.6} />

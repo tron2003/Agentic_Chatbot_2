@@ -78,7 +78,7 @@ export function Welcome({ onOpenLibrary }: { onOpenLibrary: () => void }) {
       </motion.h1>
 
       <motion.div {...enter(0.1)} className="mt-7">
-        <Composer ref={composer} autoFocus placeholder={`Message ${app}, or drop a file`} />
+        <Composer ref={composer} autoFocus placeholder={`Message ${app}, or drop or paste a file`} />
         <ul className="mt-3.5 flex flex-wrap gap-2" aria-label="Suggestions">
           {suggestions.map((s) => (
             <li key={s.text}>

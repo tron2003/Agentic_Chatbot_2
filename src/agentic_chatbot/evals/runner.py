@@ -42,6 +42,16 @@ ABLATION = {
 }
 CONFIGURED = {"configured": (None, None)}
 RETRIEVAL_KEYS = ("hit", "recall", "mrr", "ndcg")
+STOP_AFTER_ERRORS = 5  # this many failed answers in a row means the models are unavailable
+# Sent before measuring and thrown away. Not dataset questions: repeating one would hit the embedding cache
+# and make that case look faster than it is.
+WARMUP_QUESTIONS = (
+    "Give a short overview of the uploaded documents.",
+    "Which topics do these files cover?",
+    "Summarise one rule from the documents.",
+    "Which document mentions a time limit?",
+    "Name one team that the documents mention.",
+)
 
 
 @dataclass
@@ -56,6 +66,7 @@ class RunOptions:
     keep_chats: bool = False
     limit: int | None = None
     tags: list[str] = field(default_factory=list)
+    warmup: int = 0  # requests sent and discarded first, so cold-start time isn't counted
     # name -> (rewrite, rerank); overrides ``ablation`` (the CI gate pins one exact configuration)
     configs: dict[str, tuple[bool | None, bool | None]] | None = None
 
@@ -106,6 +117,36 @@ class EvalRunner:
             doc = self.client.upload(path, self.project_id)
             self.log(f"  indexed {path.name}: {doc['chunks']} passages in {time.perf_counter() - started:.1f} s")
 
+    # ── warm-up ───────────────────────────────────────────────────────────────
+    def warm_up(self) -> dict[str, Any]:
+        """Load models and open connections before anything is timed. Nothing here is scored or counted; the
+        first request's time is kept on its own line, as what a user meets after a restart."""
+        times: dict[str, list[int]] = {}
+        errors = 0
+        for i in range(self.opts.warmup):
+            question = WARMUP_QUESTIONS[i % len(WARMUP_QUESTIONS)]
+            self.log(f"  warm-up {i + 1}/{self.opts.warmup} (discarded)")
+            if self.opts.retrieval:
+                both = None if self.opts.configs or not self.opts.ablation else True
+                try:
+                    res = self.client.search(question, [], self.project_id, rewrite=both, rerank=both, k=self.opts.k)
+                    times.setdefault("retrieval", []).append(res["elapsed_ms"])
+                except Exception:  # noqa: BLE001 - a failed cold request is what warm-up is for
+                    errors += 1
+            if self.opts.answers:
+                try:
+                    res = self.client.chat(question, None, self.project_id)
+                    if res["error"]:
+                        errors += 1
+                    else:
+                        times.setdefault("answer", []).append(res["elapsed_ms"])
+                    if res["conversation_id"] and not self.opts.keep_chats:
+                        self.client.delete_conversation(res["conversation_id"])
+                except Exception:  # noqa: BLE001
+                    errors += 1
+        return {"requests": self.opts.warmup, "errors": errors,
+                "first_ms": {kind: values[0] for kind, values in times.items()}}
+
     # ── retrieval ─────────────────────────────────────────────────────────────
     def run_retrieval(self, cases: list[EvalCase]) -> dict[str, Any]:
         configs = self.opts.configs or (ABLATION if self.opts.ablation else CONFIGURED)
@@ -141,9 +182,17 @@ class EvalRunner:
     # ── answers ───────────────────────────────────────────────────────────────
     def run_answers(self, cases: list[EvalCase]) -> dict[str, Any]:
         rows = []
+        failed_in_a_row = 0
         for i, case in enumerate(cases, start=1):
             self.log(f"  answer {i}/{len(cases)}: {case.id}")
             rows.append(self._answer_case(case))
+            error = rows[-1].get("error")
+            failed_in_a_row = failed_in_a_row + 1 if error else 0
+            if error:
+                self.log(f"    failed: {error[:120]}")
+            if failed_in_a_row >= STOP_AFTER_ERRORS and i < len(cases):
+                self.log(f"  Stopping: the last {STOP_AFTER_ERRORS} answers all failed. {len(cases) - i} not asked.")
+                break
         return {"summary": self._answer_summary(rows), "cases": rows}
 
     def _answer_case(self, case: EvalCase) -> dict[str, Any]:
@@ -268,6 +317,8 @@ class EvalRunner:
             "judge": {"model": self.opts.judge.label, "runs": self.opts.judge.runs} if self.opts.judge else None,
         }
         try:
+            if self.opts.warmup > 0:
+                report["warmup"] = self.warm_up()
             if self.opts.retrieval:
                 self.log("Retrieval")
                 report["retrieval"] = self.run_retrieval(cases)

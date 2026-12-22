@@ -36,6 +36,10 @@ def render(report: dict[str, Any]) -> str:
         f"- Judge: {report['judge']['model']} × {report['judge']['runs']} run(s)" if report.get("judge") else "- Judge: off",
         "",
     ]
+    if warm := report.get("warmup"):
+        first = ", ".join(f"{kind} {ms} ms" for kind, ms in warm["first_ms"].items()) or "no successful request"
+        lines.insert(-1, f"- Warm-up: {warm['requests']} request(s) discarded, {warm['errors']} error(s); "
+                         f"first one: {first}")
 
     retrieval = report.get("retrieval")
     if retrieval:

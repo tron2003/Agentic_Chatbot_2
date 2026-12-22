@@ -24,6 +24,9 @@ _WS = re.compile(r"\s+")
 _TOKEN = re.compile(r"[a-z0-9]+(?:[.,][0-9]+)*%?")
 
 
+_NUMBER = re.compile(r"\d+(?:\.\d+)?")
+
+
 def normalise(text: str) -> str:
     text = unicodedata.normalize("NFKC", text or "").lower()
     text = text.replace("’", "'").replace("“", '"').replace("”", '"').replace("–", "-").replace("—", "-")
@@ -123,7 +126,15 @@ def includes_all(answer: str, required: Sequence[str]) -> float | None:
     if not required:
         return None
     text = normalise(answer)
-    return sum(1 for r in required if normalise(r) in text) / len(required)
+    return sum(1 for r in required if _includes(text, normalise(r))) / len(required)
+
+
+def _includes(text: str, required: str) -> bool:
+    """A bare number must stand on its own: "4" is not found in "2026", "3.4" or the citation "[4]"."""
+    if not _NUMBER.fullmatch(required):
+        return required in text
+    text = _CITATION.sub(" ", text)
+    return re.search(rf"(?<![\w.,-]){re.escape(required)}(?![\w-]|[.,]\d)", text) is not None
 
 
 def cited_indexes(answer: str) -> list[int]:

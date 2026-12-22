@@ -56,7 +56,8 @@ agentic_chatbot = ["data/*.txt"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-q"
+# no:deepeval: where requirements-eval.txt is installed, its pytest plugin would add hooks and a .deepeval/ folder.
+addopts = "-q -p no:deepeval"
 filterwarnings = ["ignore::DeprecationWarning"]
 
 [tool.ruff]

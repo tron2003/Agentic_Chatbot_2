@@ -5,11 +5,11 @@ Measures document Q&A with numbers instead of impressions, so you can tell wheth
 
 ```bash
 python run.py                          # 1. start the server (another terminal)
-python evals/run_eval.py               # 2. run the sample dataset
+python evals/run_eval.py               # 2. run the golden dataset (the default)
 ```
 
 The report is printed and saved to `evals/results/<time>/report.md`, with every detail in
-`report.json`. The eval works inside its own project, **Eval: sample**, so its files and chats
+`report.json`. The eval works inside its own project, **Eval: golden**, so its files and chats
 never mix with your library. Its chats are deleted after each question (`--keep-chats` keeps them).
 
 ## What gets measured
@@ -102,6 +102,7 @@ rubric in `src/agentic_chatbot/evals/judge.py` or pick a stronger judge, and che
 | `--no-ablation` | Retrieval with the server's own settings only |
 | `--tag follow-up` | Only cases with this tag |
 | `--limit 5` | First 5 cases |
+| `--warmup 3` | Requests sent and thrown away first, so cold start isn't in the latency figures (default 3; 0 = off). The first one's time is shown on its own line |
 | `--k 4` | Passages per question (default `rag.k`) |
 | `--fresh` | Re-create the eval project and re-index (after changing chunk size or the embedding model) |
 | `--cleanup` | Delete the eval project afterwards |
@@ -165,3 +166,31 @@ LLM judge cover those.
 
 When a research answer goes wrong, add it as a case: the question, the facts it missed, and a
 `must_not` pattern for the mistake. The case then guards against the same mistake coming back.
+
+## Choosing the dataset
+
+`run_eval.py` uses the golden set. To use another folder every time, add a line to `.env`:
+`EVAL_DATASET=evals/datasets/sample`. A folder typed after the command wins over that line.
+
+## DeepEval metrics and the golden dataset
+
+`datasets/golden/` is the larger answer set: 61 cases over made-up documents (follow-ups, answers that need several
+passages, questions the documents don't answer, spreadsheet totals and plain chat). `review.csv` beside it is for
+reading the cases through and marking any that are wrong. The CI gate still uses `datasets/sample/`.
+
+DeepEval scores five RAG metrics on answers that `run_eval.py` has already saved: answer relevancy, faithfulness,
+contextual precision, contextual recall and contextual relevancy.
+
+```bash
+pip install -r requirements-eval.txt
+python evals/serve_local.py                                     # in its own terminal: in-memory, .env database unused
+python evals/run_eval.py --no-judge                             # 1. answers (golden set)
+python evals/deepeval_eval.py                                   # 2. scores the newest report, judge: gemini
+```
+
+- The full set takes roughly 350–500 judge calls, which can be more than one day of a free tier. Scores are saved
+  to `deepeval.json` as they arrive; run the same command again to carry on. Try `--limit 5` first.
+- Faithfulness counts only claims the passages support (stricter than DeepEval's default).
+- Questions the documents don't answer get faithfulness only; spreadsheet answers get answer relevancy only (their
+  figures are checked by `must_include`); answers with no passages get answer relevancy only.
+- Telemetry is off, DeepEval doesn't read `.env` itself, and nothing is sent to Confident AI.

@@ -1,0 +1,2 @@
+-r requirements-dev.txt
+deepeval==4.3.7   # evals/deepeval_eval.py only; never installed in the production image

@@ -118,12 +118,22 @@ class EvalClient:
                     time.sleep(wait)
                     started = time.perf_counter()
                     continue
-                self._read_stream(res, out)
+                self._read_stream(res, out, started)
                 break
         out["elapsed_ms"] = round((time.perf_counter() - started) * 1000)
         return out
 
-    def _read_stream(self, res: Any, out: dict[str, Any]) -> None:
+    def _read_stream(self, res: Any, out: dict[str, Any], started: float) -> None:
+        def handle(event: dict[str, Any]) -> None:
+            """Also note when the user saw things: the passages found, the first word, the last word."""
+            now = round((time.perf_counter() - started) * 1000)
+            if event.get("type") == "token" and event.get("text"):
+                out.setdefault("first_token_ms", now)
+                out["last_token_ms"] = now
+            elif event.get("type") == "sources":
+                out.setdefault("sources_ms", now)
+            self._apply(event, out)
+
         if res.status_code >= 400:
             res.read()
             self._json(res)
@@ -135,9 +145,9 @@ class EvalClient:
             if line.strip() or not buffer:
                 continue
             event, buffer = json.loads("\n".join(buffer)), []
-            self._apply(event, out)
+            handle(event)
         if buffer:
-            self._apply(json.loads("\n".join(buffer)), out)
+            handle(json.loads("\n".join(buffer)))
 
     @staticmethod
     def _apply(event: dict[str, Any], out: dict[str, Any]) -> None:

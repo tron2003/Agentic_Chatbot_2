@@ -167,6 +167,18 @@ LLM judge cover those.
 When a research answer goes wrong, add it as a case: the question, the facts it missed, and a
 `must_not` pattern for the mistake. The case then guards against the same mistake coming back.
 
+## Latency, cost and reliability
+
+```bash
+python evals/serve_local.py     # in its own terminal
+python evals/eval_ops.py        # 12 different questions, one at a time: about 6 minutes
+```
+
+Measures the running app: time to the first word and to the full answer (p50, p95), tokens and what they'd cost on a
+paid plan, and how many requests needed a retry or failed. No judge is used. Targets, prices and the exchange rate
+are at the top of `src/agentic_chatbot/evals/ops.py`; prices change, so check them before budgeting. For many users
+at once use `scripts/loadtest`; for the deployed site's cold start, `scripts/measure.py --url`.
+
 ## Choosing the dataset
 
 `run_eval.py` uses the golden set. To use another folder every time, add a line to `.env`:

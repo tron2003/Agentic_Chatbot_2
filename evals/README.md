@@ -178,19 +178,28 @@ When a research answer goes wrong, add it as a case: the question, the facts it 
 passages, questions the documents don't answer, spreadsheet totals and plain chat). `review.csv` beside it is for
 reading the cases through and marking any that are wrong. The CI gate still uses `datasets/sample/`.
 
-DeepEval scores five RAG metrics on answers that `run_eval.py` has already saved: answer relevancy, faithfulness,
-contextual precision, contextual recall and contextual relevancy.
+DeepEval scores answers that `run_eval.py` has already saved. Five are its RAG metrics: answer relevancy, faithfulness,
+contextual precision, contextual recall and contextual relevancy (`deepeval_eval.py`). Three are ours, built with
+G-Eval, and ask whether the answer itself is good (`eval_application.py`; an answer passes at 70%):
+
+- **correctness**: does anything contradict the reference answer? Missing points don't count here.
+- **completeness**: are all its key points there? The report lists what was missing.
+- **style**: is it clear, natural and direct? Judged without a reference answer; plain chat is left out.
+
+The first two are only as good as the reference answers: approve those in `review.csv` first. The grading steps are in
+`src/agentic_chatbot/evals/deepeval_adapter.py`; after changing them, delete `deepeval.json` to score again.
 
 ```bash
 pip install -r requirements-eval.txt
 python evals/serve_local.py                                     # in its own terminal: local Postgres or memory, never a remote database
 python evals/run_eval.py --no-judge                             # 1. answers (golden set)
-python evals/deepeval_eval.py                                   # 2. scores the newest report, judge: gemini
+python evals/deepeval_eval.py                                   # 2. RAG scores for the newest report, judge: gemini
+python evals/eval_application.py                                # 3. correctness, completeness and style
 ```
 
 - The full set takes roughly 350–500 judge calls, which can be more than one day of a free tier. Scores are saved
   to `deepeval.json` as they arrive; run the same command again to carry on. Try `--limit 5` first.
 - Faithfulness counts only claims the passages support (stricter than DeepEval's default).
-- Questions the documents don't answer get faithfulness only; spreadsheet answers get answer relevancy only (their
+- Of the RAG metrics, questions the documents don't answer get faithfulness only; spreadsheet answers get answer relevancy only (their
   figures are checked by `must_include`); answers with no passages get answer relevancy only.
 - Telemetry is off, DeepEval doesn't read `.env` itself, and nothing is sent to Confident AI.

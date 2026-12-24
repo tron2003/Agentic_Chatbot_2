@@ -183,7 +183,7 @@ contextual precision, contextual recall and contextual relevancy.
 
 ```bash
 pip install -r requirements-eval.txt
-python evals/serve_local.py                                     # in its own terminal: in-memory, .env database unused
+python evals/serve_local.py                                     # in its own terminal: local Postgres or memory, never a remote database
 python evals/run_eval.py --no-judge                             # 1. answers (golden set)
 python evals/deepeval_eval.py                                   # 2. scores the newest report, judge: gemini
 ```

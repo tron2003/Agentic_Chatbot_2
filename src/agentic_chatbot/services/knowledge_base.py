@@ -43,7 +43,7 @@ from agentic_chatbot.services.spreadsheets import is_spreadsheet, remove_copies,
 from agentic_chatbot.services.store import get_store
 from agentic_chatbot.services.untrusted import screen_chunks
 from agentic_chatbot.utils.document_formats import FormatError
-from agentic_chatbot.utils.document_loader import DocumentLoader
+from agentic_chatbot.utils.document_loader import DocumentLoader, without_heading
 from agentic_chatbot.utils.file_sniff import sniff_problem
 
 logger = logging.getLogger(__name__)
@@ -91,6 +91,15 @@ def _vector_filter(store: Any, doc_ids: frozenset[str]) -> Any:
     return lambda doc: doc.metadata.get("doc_id") in doc_ids
 
 
+def rag_config(reranked: bool | None = None) -> dict[str, Any]:
+    """The ``rag`` settings, with ``with_reranker`` applied when the reranker is on (``reranked`` overrides that).
+    A reranker finds the right small passage among many; without one, larger and more passages are safer."""
+    cfg = config_section("rag")
+    if rerank_settings()["enabled"] if reranked is None else reranked:
+        cfg.update(cfg.get("with_reranker") or {})
+    return cfg
+
+
 class KnowledgeBase:
     """The document library. Inside a chat turn everything is limited to the turn's project (core/scope.py)."""
 
@@ -132,14 +141,14 @@ class KnowledgeBase:
         if problem := await asyncio.to_thread(sniff_problem, path, display_name):
             raise FileProcessingException(f"Rejected {display_name}: {problem}",
                                           public_message=f"{display_name} {problem}.")
-        cfg = config_section("rag")
+        cfg = rag_config()
         loader = DocumentLoader(int(cfg.get("chunk_size", 1000)), int(cfg.get("chunk_overlap", 150)))
         try:
             if is_image(display_name):
                 # Gemini reads the image once; its text and description are indexed like a page.
                 chunks: list[Document] = loader.splitter.split_documents(await read_image(path, display_name))
             else:
-                chunks = await asyncio.to_thread(loader.load_documents, path)
+                chunks = await asyncio.to_thread(loader.load_documents, path, display_name)
         except FileProcessingException:
             raise  # already says what went wrong (image reading)
         except FormatError as exc:
@@ -161,6 +170,7 @@ class KnowledgeBase:
         doc_id = uuid.uuid4().hex[:12]
         ids = [f"{doc_id}:{i}" for i in range(len(chunks))]
         for i, chunk in enumerate(chunks):
+            chunk.metadata.pop("start_index", None)  # image passages come straight from the splitter
             chunk.metadata.update({"doc_id": doc_id, "source_name": display_name, "chunk": i})
 
         await self._index(chunks, ids, display_name, report)
@@ -175,7 +185,7 @@ class KnowledgeBase:
             "chunk_ids": ids,
             "project_id": project_id,
             # Names and codes from the file, so the router sends questions about them to document search.
-            "keywords": extract_keywords((c.page_content for c in chunks), display_name),
+            "keywords": extract_keywords((without_heading(c) for c in chunks), display_name),
             "keywords_version": KEYWORDS_VERSION,
         }
         await get_store().add_document(record)
@@ -249,7 +259,7 @@ class KnowledgeBase:
             except Exception as exc:  # noqa: BLE001 - best effort; routing still works without keywords
                 logger.warning("Couldn't read passages of %s for keywords: %s", doc["name"], exc)
                 continue
-            keywords = extract_keywords((p.page_content for p in passages), doc["name"])
+            keywords = extract_keywords((without_heading(p) for p in passages), doc["name"])
             await get_store().set_document_keywords(doc["id"], keywords, KEYWORDS_VERSION)
             done += 1
         self._invalidate()
@@ -305,7 +315,9 @@ class KnowledgeBase:
         candidates are then reranked against ``query`` when reranking is on
         (``rerank`` overrides ``rag.rerank``; the eval harness compares both).
         """
-        cfg = config_section("rag")
+        rr = rerank_settings()
+        use_rerank = rr["enabled"] if rerank is None else rerank
+        cfg = rag_config(use_rerank)
         k = int(k or cfg.get("k", 6))
         scope = current_scope()
         if scope is None and owner_filter() is not None:
@@ -313,8 +325,6 @@ class KnowledgeBase:
             scope = Scope(doc_ids=frozenset(d["id"] for d in await self.documents()))
         if scope is not None and not scope.doc_ids:
             return []  # this project (or the general library) has no documents
-        rr = rerank_settings()
-        use_rerank = rr["enabled"] if rerank is None else rerank
         reranker = get_reranker() if use_rerank else None
         candidates = max(k, int(cfg.get("rerank_candidates", 20))) if reranker else k
 

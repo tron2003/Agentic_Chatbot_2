@@ -77,6 +77,38 @@ def test_ui_choice_wins_over_llm_provider(client, fake_catalog, monkeypatch):
     assert info["configured"] is True and info["main"]["provider"] == "demo" and info["router"]["provider"] == "demo"
 
 
+def _env(monkeypatch, **values):
+    for key, value in values.items():
+        monkeypatch.setenv(key, value)
+    reset_caches()
+
+
+def test_changing_llm_provider_after_a_pick_wins(client, fake_catalog, monkeypatch):
+    from agentic_chatbot.components.llm_loader import active_model, selection_source
+
+    _env(monkeypatch, LLM_PROVIDER="openrouter", OPENROUTER_API_KEY="k", GROQ_API_KEY="k")
+    client.put("/api/models", json={"main": {"provider": "openrouter", "model": "openrouter/free"}})
+    assert active_model() == ("openrouter", "openrouter/free")
+
+    _env(monkeypatch, LLM_PROVIDER="groq")
+    assert active_model()[0] == "groq" and active_model("router")[0] == "groq" and selection_source() == "env"
+    assert selection_path().exists()  # ignored, not deleted: another copy of the app may share it
+
+    # A pick made now is the newest decision again.
+    client.put("/api/models", json={"main": {"provider": "openrouter", "model": "openrouter/free"}})
+    assert active_model() == ("openrouter", "openrouter/free") and selection_source() == "ui"
+
+
+@pytest.mark.parametrize(("environment", "provider"), [("development", "groq"), ("production", "openrouter")])
+def test_a_pick_saved_before_it_remembered_llm_provider(monkeypatch, environment, provider):
+    from agentic_chatbot.components.llm_loader import active_model
+
+    selection_path().write_text(json.dumps({"main": {"provider": "openrouter", "model": "openrouter/free"},
+                                            "router": None}), encoding="utf-8")
+    _env(monkeypatch, LLM_PROVIDER="groq", ENVIRONMENT=environment)
+    assert active_model()[0] == provider
+
+
 def test_corrupt_selection_file_is_ignored(client, fake_catalog):
     selection_path().write_text("{not json", encoding="utf-8")
     assert client.get("/api/meta").json()["model_source"] == "env"

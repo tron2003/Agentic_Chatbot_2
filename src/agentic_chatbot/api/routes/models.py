@@ -47,7 +47,7 @@ async def list_models(refresh: bool = False):
 
 @router.put("/models", dependencies=[Depends(require_admin)])
 async def choose_models(body: ModelSelectionIn):
-    """Save the model choice. It overrides LLM_PROVIDER in .env until reset."""
+    """Save the model choice. It overrides LLM_PROVIDER in .env until reset, or until LLM_PROVIDER is changed."""
     choices = [("main", body.main), *([("router", body.router)] if body.router else [])]
     for role, choice in choices:
         try:

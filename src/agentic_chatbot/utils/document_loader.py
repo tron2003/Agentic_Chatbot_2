@@ -31,6 +31,13 @@ WORD_EXTENSIONS = {".docx"}  # needs python-docx; old binary .doc isn't supporte
 # PowerPoint, OpenDocument, RTF, email, HTML, EPUB: standard library only (utils/document_formats.py)
 FORMAT_EXTENSIONS = set(FORMAT_LOADERS)
 IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"}  # read by Gemini (services/image_reader.py)
+# Rows only make sense next to each other, and calculations read the file itself (services/spreadsheets.py), so
+# tables keep large passages: small ones would only cost more embedding calls.
+TABLE_EXTENSIONS = {".csv", ".tsv", ".ods"} | EXCEL_EXTENSIONS
+TABLE_CHUNK = (1000, 150)
+# Files whose "# " lines are headings (these loaders write them for HTML, EPUB, OpenDocument…); in code they're comments.
+HEADING_EXTENSIONS = ({".md", ".markdown"} | FORMAT_EXTENSIONS) - TABLE_EXTENSIONS
+PROSE_EXTENSIONS = HEADING_EXTENSIONS | PDF_EXTENSIONS | WORD_EXTENSIONS | {".txt", ".rst"}
 SUPPORTED_EXTENSIONS = (TEXT_EXTENSIONS | PDF_EXTENSIONS | EXCEL_EXTENSIONS | WORD_EXTENSIONS
                         | FORMAT_EXTENSIONS | IMAGE_EXTENSIONS)
 
@@ -138,9 +145,56 @@ def safe_filename(name: str, max_length: int = 120) -> str:
     return name[:max_length]
 
 
+_HEADING = re.compile(r"^(#{1,6}) +(\S.*?)[ #]*$")
+_MAX_HEADING = 100
+
+
+def _headings(text: str) -> list[tuple[int, int, str]]:
+    """(position, level, text) of each Markdown heading outside ``` blocks."""
+    found, at, fenced = [], 0, False
+    for line in text.splitlines(keepends=True):
+        bare = line.strip()
+        if bare.startswith(("```", "~~~")):
+            fenced = not fenced
+        elif not fenced and (m := _HEADING.match(bare)):
+            found.append((at, len(m.group(1)), m.group(2)[:_MAX_HEADING]))
+        at += len(line)
+    return found
+
+
+def _title_from_name(name: str) -> str:
+    return " ".join(re.split(r"[\s_\-]+", Path(name).stem)).strip()[:_MAX_HEADING]
+
+
+def without_heading(doc: Document) -> str:
+    """The passage as it stands in the file, without the line ``add_headings`` put in front."""
+    return doc.page_content.partition("\n")[2] if doc.metadata.get("heading") else doc.page_content
+
+
+def add_headings(chunks: list[Document], text: str, name: str, *, markdown: bool) -> None:
+    """Start each passage with where it comes from: "Kestrel Handbook > 3. Delivery and retries".
+
+    A small passage often doesn't name its subject ("kept for 14 days"), so neither the vector search nor the
+    reranker can tell two documents apart. Needs ``start_index`` in the metadata, and removes it."""
+    headings = _headings(text) if markdown else []
+    title = headings[0][2] if headings and headings[0][1] == 1 else _title_from_name(name)
+    for chunk in chunks:
+        start = chunk.metadata.pop("start_index", 0)
+        section = next((h for at, _, h in reversed(headings) if at <= start), "")
+        first_line = chunk.page_content.partition("\n")[0]
+        # What the passage already says in its first line isn't repeated.
+        parts = [p for p in dict.fromkeys((title, section)) if p and p not in first_line]
+        if parts:
+            chunk.metadata["heading"] = " > ".join(parts)
+            chunk.page_content = f"{chunk.metadata['heading']}\n{chunk.page_content}"
+
+
 class DocumentLoader:
     def __init__(self, chunk_size: int = 1000, chunk_overlap: int = 150):
-        self.splitter = RecursiveCharacterTextSplitter(chunk_size=chunk_size, chunk_overlap=chunk_overlap)
+        self.splitter = RecursiveCharacterTextSplitter(chunk_size=chunk_size, chunk_overlap=chunk_overlap,
+                                                       add_start_index=True)
+        self.table_splitter = RecursiveCharacterTextSplitter(chunk_size=max(chunk_size, TABLE_CHUNK[0]),
+                                                             chunk_overlap=max(chunk_overlap, TABLE_CHUNK[1]))
 
     @staticmethod
     def supported_extensions() -> set[str]:
@@ -175,6 +229,19 @@ class DocumentLoader:
             return []  # binary file with a text-looking extension
         return [Document(page_content=text, metadata={})] if text.strip() else []
 
-    def load_documents(self, file_path: str | Path) -> list[Document]:
+    def load_documents(self, file_path: str | Path, name: str = "") -> list[Document]:
+        """The file as passages. ``name`` is what the user called it (the saved copy has another name)."""
         path = Path(file_path)
-        return self.splitter.split_documents(self._load(path))
+        ext = path.suffix.lower()
+        docs = self._load(path)
+        if ext in TABLE_EXTENSIONS:
+            return self.table_splitter.split_documents(docs)
+        chunks: list[Document] = []
+        for doc in docs:
+            part = self.splitter.split_documents([doc])
+            if ext in PROSE_EXTENSIONS:
+                add_headings(part, doc.page_content, name or path.name, markdown=ext in HEADING_EXTENSIONS)
+            for chunk in part:
+                chunk.metadata.pop("start_index", None)
+            chunks.extend(part)
+        return chunks

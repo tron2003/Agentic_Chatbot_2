@@ -9,5 +9,9 @@ def test_a_bare_number_must_stand_on_its_own():
         assert includes_all(wrong, ["4"]) == 0.0, wrong
 
 
+def test_a_typographic_hyphen_is_a_hyphen():
+    assert includes_all("Producers get KQ\u2011507 errors.", ["KQ-507"]) == 1.0
+
+
 def test_text_is_still_found_anywhere():
     assert includes_all("Kept for 400 days.", ["400 days"]) == 1.0

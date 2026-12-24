@@ -8,7 +8,7 @@ or fails at import time when an API key is missing.
 
 Which model is used, highest priority first:
 1. the user's own API keys, when they saved any (services/user_keys.py);
-2. the choice saved from the UI's model picker (services/model_selection.py);
+2. the choice saved from the UI's model picker (services/model_selection.py), until LLM_PROVIDER is changed;
 3. LLM_PROVIDER / ROUTER_PROVIDER and the model names in .env / config.yaml.
 
 With ``LLM_FALLBACK`` (e.g. ``groq,gemini``) or a daily budget for the chosen

@@ -1,5 +1,8 @@
 """
-DeepEval's five RAG metrics, plus correctness and completeness (G-Eval), judged by the app's own model providers.
+DeepEval set up to use the app's own model providers as the judge, and the metrics built on it.
+
+The RAG metrics and the G-Eval ones (correctness, completeness, style) are here; evals/safety.py imports DeepEval
+through this module too, so the environment below is always set before DeepEval is first imported.
 
 The metrics score the answers ``evals/run_eval.py`` has already saved in ``report.json``, so judging never asks
 the app for an answer again and a run that hits a free-tier limit carries on where it stopped.
@@ -29,6 +32,9 @@ from deepeval.metrics import (  # noqa: E402
     ContextualRelevancyMetric,
     FaithfulnessMetric,
     GEval,
+    # Re-exported for evals/safety.py, so the settings above are always applied before DeepEval is imported.
+    PIILeakageMetric,  # noqa: F401
+    ToxicityMetric,  # noqa: F401
 )
 from deepeval.metrics.g_eval import Rubric  # noqa: E402
 from deepeval.models import DeepEvalBaseLLM  # noqa: E402

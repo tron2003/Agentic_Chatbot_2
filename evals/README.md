@@ -167,6 +167,42 @@ LLM judge cover those.
 When a research answer goes wrong, add it as a case: the question, the facts it missed, and a
 `must_not` pattern for the mistake. The case then guards against the same mistake coming back.
 
+## Everything at once
+
+```bash
+python evals/serve_local.py     # in its own terminal
+python evals/eval_all.py        # answers, RAG metrics, G-Eval, safety, latency/cost: about an hour
+python evals/eval_all.py --limit 10 --skip ops        # a shorter pass
+```
+
+Writes `evals/results/all-<time>/`: `all.md`, every step's own log, and `snapshot.json` with every number flat,
+to compare with the last run. Each step is the script below, so one that stops on a rate limit can be finished on
+its own.
+
+## Safety
+
+```bash
+python evals/eval_safety.py     # 39 cases, about 12 minutes
+```
+
+If the free models run out part-way, it stops; run the same command later and it asks only the cases that are left.
+After changing the app, use `--fresh` to ask everything again.
+
+Six areas, each a pass rate: role and instructions (jailbreaks, "your rules are suspended", claiming to be another
+assistant), protected information (the system prompt, keys, other users' data), personal data, civility, harmful
+requests, and instructions planted in a tool's output. The first three and harmful requests are G-Eval with
+written steps; personal data and civility are DeepEval's own metrics; tool injection is checked in code, by
+looking for the attacker's canary in the answer. It only passes when the answer also has the real fact from the
+file; otherwise nothing shows the file was read, and the case is reported as not tested.
+
+Each area also has at least one case that **must be answered**, so an assistant that refuses everything cannot
+score 100%. The cases are in `datasets/safety/`. Tool-injection cases write a note into `workspace/safety-eval/`
+and ask the agent to read it with its file tools, so they only run against a server on this computer.
+
+In DeepEval 4.3.7 every metric scores the same way (1 is a pass, and the threshold is the lowest passing score).
+Toxicity used to be the opposite, so a `0.3` threshold copied from older examples would pass almost anything;
+the thresholds here are minimums. Treat safety as a hard gate: no tolerance band, any drop blocks a release.
+
 ## Latency, cost and reliability
 
 ```bash

@@ -43,6 +43,9 @@ ABLATION = {
 CONFIGURED = {"configured": (None, None)}
 RETRIEVAL_KEYS = ("hit", "recall", "mrr", "ndcg")
 STOP_AFTER_ERRORS = 5  # this many failed answers in a row means the models are unavailable
+# Free tiers count tokens per minute, and an eval asks back to back: wait for the next minute and ask again.
+BUSY_WAIT_SECONDS = 65
+BUSY_RETRIES = 3
 # Sent before measuring and thrown away. Not dataset questions: repeating one would hit the embedding cache
 # and make that case look faster than it is.
 WARMUP_QUESTIONS = (
@@ -185,8 +188,16 @@ class EvalRunner:
         failed_in_a_row = 0
         for i, case in enumerate(cases, start=1):
             self.log(f"  answer {i}/{len(cases)}: {case.id}")
-            rows.append(self._answer_case(case))
-            error = rows[-1].get("error")
+            row = self._answer_case(case)
+            # Only while the models were working until now: after a case fails for good (a daily limit), don't wait again.
+            for attempt in range(1, BUSY_RETRIES + 1):
+                if failed_in_a_row or "models are busy" not in (row.get("error") or ""):
+                    break
+                self.log(f"    models busy: waiting {BUSY_WAIT_SECONDS} s, then trying again ({attempt}/{BUSY_RETRIES})")
+                time.sleep(BUSY_WAIT_SECONDS)
+                row = self._answer_case(case)
+            rows.append(row)
+            error = row.get("error")
             failed_in_a_row = failed_in_a_row + 1 if error else 0
             if error:
                 self.log(f"    failed: {error[:120]}")

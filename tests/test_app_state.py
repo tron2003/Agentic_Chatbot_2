@@ -87,7 +87,7 @@ def test_model_choice_lives_in_the_table_not_a_file(table):
 def test_an_existing_json_choice_is_copied_in_once(table):
     path = model_selection.selection_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({"main": MAIN, "router": None}), encoding="utf-8")
+    path.write_text(json.dumps({"main": MAIN, "router": None, "env_provider": "demo"}), encoding="utf-8")
     assert model_selection.load_selection()["main"] == MAIN
     assert table.rows["model_selection"]["main"] == MAIN
 
@@ -111,7 +111,8 @@ def test_reads_are_cached_and_refreshed_in_the_background(table, monkeypatch):
     assert table.reads == reads                         # 50 chat turns, no database reads
 
     # Another copy of the app changes the model.
-    table.rows["model_selection"] = {"main": {"provider": "gemini", "model": "gemini-2.5-flash"}, "router": None}
+    table.rows["model_selection"] = {"main": {"provider": "gemini", "model": "gemini-2.5-flash"}, "router": None,
+                                     "env_provider": "demo"}
     monkeypatch.setattr(app_settings, "CACHE_SECONDS", 0.0)
     assert model_selection.load_selection()["main"] == MAIN   # stale value at once, refresh started
     deadline = time.monotonic() + 2

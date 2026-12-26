@@ -105,7 +105,7 @@ npm install
 npm run dev                       # http://localhost:3000, proxies /api to :8001
 ```
 
-You can also pick the model in the UI afterwards; the choice is saved to `config/model_selection.json` (git-ignored) and overrides `LLM_PROVIDER`.
+You can also pick the model in the UI afterwards; the choice is saved to `config/model_selection.json` (git-ignored) and overrides `LLM_PROVIDER` until you change that setting: the last change wins.
 
 Without `DB_URI`, conversations, both memories and documents live in memory and reset on restart. Point `DB_URI` at Postgres with pgvector to keep them:
 

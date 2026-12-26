@@ -14,6 +14,7 @@ can show "with <model> · OpenRouter was busy".
 from __future__ import annotations
 
 import logging
+import re
 from typing import Any
 
 from agentic_chatbot.nodes.events import emit
@@ -23,6 +24,13 @@ logger = logging.getLogger(__name__)
 
 _LABELS = {"openrouter": "OpenRouter", "groq": "Groq", "gemini": "Gemini", "claude": "Anthropic",
            "openai": "OpenAI", "ollama": "Ollama"}
+
+# gpt-oss models cite as 【1】, 【1†L3-L8】 or 【1, 2】 whatever the prompt says; the app's citations are [1].
+_LENTICULAR = re.compile(r"【\s*(\d{1,2}(?:\s*,\s*\d{1,2})*)\s*(?:†[^】]*)?】")
+
+
+def plain_citations(text: str) -> str:
+    return _LENTICULAR.sub(lambda m: "".join(f"[{n.strip()}]" for n in m.group(1).split(",")), text)
 
 
 def _fallback(response: Any) -> tuple[Any, list[str], dict[str, Any]]:
@@ -48,6 +56,8 @@ def finish_answer(answer: str, response: Any, question: str | None, *, streamed:
     ``streamed=False`` means the client hasn't seen any of the answer yet (the call
     was tagged ``nostream``), so the final text is sent now.
     """
+    if route != "chat":  # nothing to cite there, and 【1】 can be an ordinary heading in Japanese or Chinese
+        answer = plain_citations(answer)
     served = served_model(response)
     try:
         facts, stale, fallback = _fallback(response)

@@ -30,6 +30,7 @@ _NUMBER = re.compile(r"\d+(?:\.\d+)?")
 def normalise(text: str) -> str:
     text = unicodedata.normalize("NFKC", text or "").lower()
     text = text.replace("’", "'").replace("“", '"').replace("”", '"').replace("–", "-").replace("—", "-")
+    text = text.replace("\u2010", "-").replace("\u2011", "-")  # typographic hyphens: models write KQ\u2011507
     return _WS.sub(" ", text).strip()
 
 

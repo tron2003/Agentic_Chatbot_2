@@ -114,7 +114,7 @@ rag:
   # Vectors from different embedding models can't be mixed: give each model its own collection
   # (e.g. RAG_COLLECTION=chatbot_docs_gemini768) and move documents over with scripts/reindex.py.
   collection: ${RAG_COLLECTION:-chatbot_docs}
-  k: 6                 # passages sent to the model
+  k: 6                 # passages sent to the model (with the reranker on: with_reranker.k below)
   fetch_k: 24          # candidates considered by MMR
   lambda_mult: 0.6     # MMR diversity (0 = diverse, 1 = similar)
   # Rewrite follow-up questions ("what about its limits?") into standalone search queries
@@ -129,8 +129,19 @@ rag:
   rerank_backend: ${RAG_RERANK_BACKEND:-flashrank}
   rerank_model: ${RAG_RERANK_MODEL:-ms-marco-MiniLM-L-12-v2}
   rerank_candidates: 20   # passages the reranker scores (k of them are kept)
-  chunk_size: 1000
-  chunk_overlap: 150
+  # Characters per passage. Each passage also starts with its document title and section, which is what makes small
+  # ones findable. Applies to files added from now on: add older ones again. Spreadsheets always use 1,000.
+  # Smaller = less text sent to the model, but more embedding calls (Gemini's free tier: 1,000 passages a day).
+  chunk_size: 600
+  chunk_overlap: 90
+  # Used instead when rerank is on (the laptop; Render has it off). Measured 24 Dec 2026 on golden2, 67 questions,
+  # all the needed passages found / words sent:
+  #   reranker on:  1000 × 6: 65 / 782    400 × 4: 64 / 236
+  #   reranker off: 1000 × 6: 59 / 657    600 × 6: 61 / 433    400 × 4: 51 / 177
+  with_reranker:
+    k: 4
+    chunk_size: 400
+    chunk_overlap: 60
   # On Postgres: search through an HNSW index per collection (services/vector_index.py), built in the
   # background the first time a collection is searched. false = PGVector's exact search.
   # m / ef_construction shape the index (bigger: better recall, slower build); ef_search is how many

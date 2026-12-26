@@ -232,6 +232,14 @@ def test_finish_answer_uses_the_stand_ins_facts_and_keeps_the_fallback():
                     "served_model": "openai/gpt-oss-120b", "fallback_from": ["openrouter"]}
 
 
+def test_lenticular_citations_become_plain_ones():
+    response = AIMessage(content="")
+    answer = "Kept 14 days【1】, replayable【2†L3-L8】 by admins 【1, 3】."
+    text, _ = answer_guard.finish_answer(answer, response, "how long?", route="rag")
+    assert text == "Kept 14 days[1], replayable[2] by admins [1][3]."
+    assert answer_guard.finish_answer("【1】 見出し", response, "hi", route="chat")[0] == "【1】 見出し"
+
+
 def test_finish_answer_without_a_fallback_is_as_before():
     response = AIMessage(content="x", response_metadata={"model_name": "openai/gpt-oss-20b"})
     text, meta = answer_guard.finish_answer("Paris is the capital of France.", response, "capital of France?",

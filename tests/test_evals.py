@@ -226,3 +226,68 @@ def test_route_counts_even_when_the_answer_failed():
             {"id": "b", "error": None, "route": "chat", "elapsed_ms": 20, "checks": {"route_ok": 0.0, "must_include": 1.0}}]
     s = EvalRunner._answer_summary(rows)
     assert s["route_ok"] == 0.5 and s["must_include"] == 1.0 and s["errors"] == 1
+
+
+def test_warm_up_requests_are_timed_apart_and_not_counted():
+    from agentic_chatbot.evals.runner import WARMUP_QUESTIONS, EvalRunner, RunOptions
+
+    class Client:
+        def __init__(self):
+            self.asked, self.deleted = [], []
+
+        def search(self, query, history, project_id, **kw):
+            return {"elapsed_ms": 900}
+
+        def chat(self, message, conversation_id=None, project_id=None):
+            self.asked.append(message)
+            if len(self.asked) == 2:
+                raise RuntimeError("still loading")
+            return {"elapsed_ms": 5000 // len(self.asked), "error": None, "conversation_id": f"c{len(self.asked)}"}
+
+        def delete_conversation(self, conversation_id):
+            self.deleted.append(conversation_id)
+
+    client = Client()
+    runner = EvalRunner(client, load_dataset(SAMPLE), RunOptions(warmup=3), log=lambda _: None)
+    result = runner.warm_up()
+    assert result == {"requests": 3, "errors": 1, "first_ms": {"retrieval": 900, "answer": 5000}}
+    assert client.asked == list(WARMUP_QUESTIONS[:3]) and client.deleted == ["c1", "c3"]
+    assert not {c.question for c in load_dataset(SAMPLE).cases} & set(WARMUP_QUESTIONS)
+
+
+def test_a_busy_model_is_asked_again_after_a_minute(monkeypatch):
+    from agentic_chatbot.evals import runner
+
+    waits = []
+    monkeypatch.setattr(runner.time, "sleep", waits.append)
+    busy = {"route": "rag", "answer": "", "sources": [], "conversation_id": None, "elapsed_ms": 1,
+            "error": "All AI models are busy right now"}
+
+    class Client:
+        def __init__(self, failures):
+            self.failures, self.calls = failures, 0
+
+        def chat(self, message, conversation_id=None, project_id=None):
+            self.calls += 1
+            return dict(busy) if self.calls <= self.failures else {**busy, "error": None, "answer": "ok"}
+
+    ds = load_dataset(SAMPLE)
+    cases = [c for c in ds.cases if not c.history][:7]
+    rows = runner.EvalRunner(Client(2), ds, runner.RunOptions(), log=lambda _: None).run_answers(cases)["cases"]
+    assert not any(r.get("error") for r in rows) and waits == [runner.BUSY_WAIT_SECONDS] * 2
+
+    waits.clear()  # a daily limit: wait for the first case only, then give up quickly
+    rows = runner.EvalRunner(Client(99), ds, runner.RunOptions(), log=lambda _: None).run_answers(cases)["cases"]
+    assert len(rows) == runner.STOP_AFTER_ERRORS and len(waits) == runner.BUSY_RETRIES
+
+
+def test_answers_stop_when_every_call_fails():
+    from agentic_chatbot.evals.runner import STOP_AFTER_ERRORS, EvalRunner, RunOptions
+
+    class Down:
+        def chat(self, message, conversation_id=None, project_id=None):
+            raise RuntimeError("connection refused")
+
+    ds = load_dataset(SAMPLE)
+    result = EvalRunner(Down(), ds, RunOptions(), log=lambda _: None).run_answers(ds.cases)
+    assert len(result["cases"]) == STOP_AFTER_ERRORS < len(ds.cases)

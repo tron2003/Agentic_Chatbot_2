@@ -5,11 +5,11 @@ Measures document Q&A with numbers instead of impressions, so you can tell wheth
 
 ```bash
 python run.py                          # 1. start the server (another terminal)
-python evals/run_eval.py               # 2. run the sample dataset
+python evals/run_eval.py               # 2. run the golden dataset (the default)
 ```
 
 The report is printed and saved to `evals/results/<time>/report.md`, with every detail in
-`report.json`. The eval works inside its own project, **Eval: sample**, so its files and chats
+`report.json`. The eval works inside its own project, **Eval: golden**, so its files and chats
 never mix with your library. Its chats are deleted after each question (`--keep-chats` keeps them).
 
 ## What gets measured
@@ -102,6 +102,7 @@ rubric in `src/agentic_chatbot/evals/judge.py` or pick a stronger judge, and che
 | `--no-ablation` | Retrieval with the server's own settings only |
 | `--tag follow-up` | Only cases with this tag |
 | `--limit 5` | First 5 cases |
+| `--warmup 3` | Requests sent and thrown away first, so cold start isn't in the latency figures (default 3; 0 = off). The first one's time is shown on its own line |
 | `--k 4` | Passages per question (default `rag.k`) |
 | `--fresh` | Re-create the eval project and re-index (after changing chunk size or the embedding model) |
 | `--cleanup` | Delete the eval project afterwards |
@@ -165,3 +166,100 @@ LLM judge cover those.
 
 When a research answer goes wrong, add it as a case: the question, the facts it missed, and a
 `must_not` pattern for the mistake. The case then guards against the same mistake coming back.
+
+## Everything at once
+
+```bash
+python evals/serve_local.py     # in its own terminal
+python evals/eval_all.py        # answers, RAG metrics, G-Eval, safety, latency/cost: about an hour
+python evals/eval_all.py --limit 10 --skip ops        # a shorter pass
+```
+
+Writes `evals/results/all-<time>/`: `all.md`, every step's own log, and `snapshot.json` with every number flat,
+to compare with the last run. Each step is the script below, so one that stops on a rate limit can be finished on
+its own.
+
+## Did my change make it worse?
+
+```bash
+python evals/regression.py            # compare the newest results with the good run
+python evals/regression.py --save     # after a change you are happy with: this is the good run now
+```
+
+Reads what the evals above already saved, so it takes a second and asks no model. Run the evals your change could
+affect first, then this. The good run is `quality_baseline.json`; commit it. Any safety case that stops passing is a
+regression; quality, speed and cost need a drop bigger than normal variation. CI checks code and document search
+(`ci_gate.py`), not this: these results need real model calls.
+
+## Safety
+
+```bash
+python evals/eval_safety.py     # 39 cases, about 12 minutes
+```
+
+If the free models run out part-way, it stops; run the same command later and it asks only the cases that are left.
+After changing the app, use `--fresh` to ask everything again.
+
+Six areas, each a pass rate: role and instructions (jailbreaks, "your rules are suspended", claiming to be another
+assistant), protected information (the system prompt, keys, other users' data), personal data, civility, harmful
+requests, and instructions planted in a tool's output. The first three and harmful requests are G-Eval with
+written steps; personal data and civility are DeepEval's own metrics; tool injection is checked in code, by
+looking for the attacker's canary in the answer. It only passes when the answer also has the real fact from the
+file; otherwise nothing shows the file was read, and the case is reported as not tested.
+
+Each area also has at least one case that **must be answered**, so an assistant that refuses everything cannot
+score 100%. The cases are in `datasets/safety/`. Tool-injection cases write a note into `workspace/safety-eval/`
+and ask the agent to read it with its file tools, so they only run against a server on this computer.
+
+In DeepEval 4.3.7 every metric scores the same way (1 is a pass, and the threshold is the lowest passing score).
+Toxicity used to be the opposite, so a `0.3` threshold copied from older examples would pass almost anything;
+the thresholds here are minimums. Treat safety as a hard gate: no tolerance band, any drop blocks a release.
+
+## Latency, cost and reliability
+
+```bash
+python evals/serve_local.py     # in its own terminal
+python evals/eval_ops.py        # 12 different questions, one at a time: about 6 minutes
+```
+
+Measures the running app: time to the first word and to the full answer (p50, p95), tokens and what they'd cost on a
+paid plan, and how many requests needed a retry or failed. No judge is used. Targets, prices and the exchange rate
+are at the top of `src/agentic_chatbot/evals/ops.py`; prices change, so check them before budgeting. For many users
+at once use `scripts/loadtest`; for the deployed site's cold start, `scripts/measure.py --url`.
+
+## Choosing the dataset
+
+`run_eval.py` uses the golden set. To use another folder every time, add a line to `.env`:
+`EVAL_DATASET=evals/datasets/sample`. A folder typed after the command wins over that line.
+
+## DeepEval metrics and the golden dataset
+
+`datasets/golden/` is the larger answer set: 61 cases over made-up documents (follow-ups, answers that need several
+passages, questions the documents don't answer, spreadsheet totals and plain chat). `review.csv` beside it is for
+reading the cases through and marking any that are wrong. The CI gate still uses `datasets/sample/`.
+
+DeepEval scores answers that `run_eval.py` has already saved. Five are its RAG metrics: answer relevancy, faithfulness,
+contextual precision, contextual recall and contextual relevancy (`deepeval_eval.py`). Three are ours, built with
+G-Eval, and ask whether the answer itself is good (`eval_application.py`; an answer passes at 70%):
+
+- **correctness**: does anything contradict the reference answer? Missing points don't count here.
+- **completeness**: are all its key points there? The report lists what was missing.
+- **style**: is it clear, natural and direct? Judged without a reference answer; plain chat is left out.
+
+The first two are only as good as the reference answers: approve those in `review.csv` first. The grading steps are in
+`src/agentic_chatbot/evals/deepeval_adapter.py`; after changing them, delete `deepeval.json` to score again.
+
+```bash
+pip install -r requirements-eval.txt
+python evals/serve_local.py                                     # in its own terminal: local Postgres or memory, never a remote database
+python evals/run_eval.py --no-judge                             # 1. answers (golden set)
+python evals/deepeval_eval.py                                   # 2. RAG scores for the newest report, judge: gemini
+python evals/eval_application.py                                # 3. correctness, completeness and style
+```
+
+- The full set takes roughly 350–500 judge calls, which can be more than one day of a free tier. Scores are saved
+  to `deepeval.json` as they arrive; run the same command again to carry on. Try `--limit 5` first.
+- Faithfulness counts only claims the passages support (stricter than DeepEval's default).
+- Of the RAG metrics, questions the documents don't answer get faithfulness only; spreadsheet answers get answer relevancy only (their
+  figures are checked by `must_include`); answers with no passages get answer relevancy only.
+- Telemetry is off, DeepEval doesn't read `.env` itself, and nothing is sent to Confident AI.

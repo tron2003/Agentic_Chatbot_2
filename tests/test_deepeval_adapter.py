@@ -12,8 +12,8 @@ from agentic_chatbot.evals.judge import Judge
 # The adapter, not importorskip("deepeval"): it switches off DeepEval's .env loading before importing it.
 adapter = pytest.importorskip("agentic_chatbot.evals.deepeval_adapter", exc_type=ImportError)
 
-# One reply with every field any of the five metrics asks for.
-REPLY = json.dumps({"truths": ["a"], "claims": ["a"], "statements": ["a"], "reason": "ok",
+# One reply with every field any of the metrics asks for.
+REPLY = json.dumps({"truths": ["a"], "claims": ["a"], "statements": ["a"], "reason": "ok", "score": 10,
                     "verdicts": [{"verdict": "yes", "reason": "ok", "statement": "a"}]})
 
 
@@ -45,10 +45,14 @@ def judge(**kw):
 def test_which_metrics_apply():
     names = list(adapter.METRICS)
     assert adapter.applicable(row(), names) == names
-    assert adapter.applicable(row(passages=[]), names) == ["answer_relevancy"]
+    assert adapter.applicable(row(passages=[]), names) == ["answer_relevancy", "correctness", "completeness", "style"]
     assert adapter.applicable(row(answerable=False), names) == ["faithfulness"]
     assert adapter.applicable(row(error="busy"), names) == []
-    assert adapter.applicable(row(tags=["spreadsheet"]), names) == ["answer_relevancy"]
+    assert adapter.applicable(row(tags=["spreadsheet"]), names) == ["answer_relevancy", "correctness", "completeness", "style"]
+    assert "completeness" not in adapter.applicable(row(reference_answer=None), names)
+    assert "style" in adapter.applicable(row(reference_answer=None), names)
+    assert "style" not in adapter.applicable(row(expected_route="chat"), names)
+    assert adapter.APPLICATION_METRICS == ["correctness", "completeness", "style"] and len(adapter.RAG_METRICS) == 5
     assert "contextual_recall" not in adapter.applicable(row(reference_answer=None), names)
 
 
@@ -57,7 +61,7 @@ def test_follow_up_keeps_the_earlier_question():
     assert "What is a dead-letter queue?" in case.input
 
 
-def test_scores_all_five_and_does_not_rescore(tmp_path):
+def test_scores_every_metric_and_does_not_rescore(tmp_path):
     report = write_report(tmp_path, [row(), row("c2", error="busy")])
     llm = judge()
     result = adapter.score_report(report, llm, list(adapter.METRICS), log=lambda _: None)
@@ -97,3 +101,17 @@ def test_latest_report_skips_runs_without_answers(tmp_path):
         (tmp_path / name).mkdir()
         (tmp_path / name / "report.json").write_text(json.dumps(body), encoding="utf-8")
     assert script.latest_report(tmp_path).parent.name == "2026-01-02_1"
+
+
+def test_g_eval_takes_one_call_and_reports_the_reason(tmp_path):
+    reply = json.dumps({"score": 5, "reason": "Missing: the second engineer's | approval."})
+    llm = judge(reply=reply)
+    result = adapter.score_report(write_report(tmp_path, [row()]), llm, ["completeness"], log=lambda _: None)
+    entry = result["cases"]["c1"]["completeness"]
+    assert llm.calls == 1 and entry["score"] == 0.5 and "approval" in entry["reason"]
+    assert "| c1 | completeness | 50% | Missing: the second engineer's / approval. |" in adapter.render(result, ["completeness"])
+    result["cases"]["c1"] = {name: {"score": 0.9, "reason": f"small {name} slip"} for name in ("completeness", "style")}
+    listed = adapter.render(result, ["completeness", "style"])
+    assert "small completeness slip" in listed and "small style slip" not in listed
+    result["cases"]["c1"] = {"completeness": entry}
+    assert "| completeness | 50% | 0 of 1 | 1 | 0 |" in adapter.render(result, ["completeness"])

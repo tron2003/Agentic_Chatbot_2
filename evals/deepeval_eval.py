@@ -1,5 +1,5 @@
 """
-Score saved eval answers with DeepEval's five RAG metrics.
+Score saved eval answers with DeepEval's five RAG metrics. (Correctness, completeness, style: eval_application.py.)
 
     pip install -r requirements-eval.txt
     python evals/run_eval.py --no-judge   # 1. answers to the golden set (server running)
@@ -33,13 +33,13 @@ def latest_report(results: Path) -> Path | None:
     return None
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+def main(group: str = "RAG_METRICS", description: str | None = __doc__) -> int:
+    parser = argparse.ArgumentParser(description=description, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("report", nargs="?", help="report.json written by evals/run_eval.py (default: the newest one)")
     parser.add_argument("--judge-provider", default=None,
                         help="gemini | groq | openrouter | claude | openai | ollama (default: EVAL_JUDGE_PROVIDER, else gemini)")
     parser.add_argument("--judge-model", default=os.getenv("EVAL_JUDGE_MODEL"))
-    parser.add_argument("--metric", action="append", help="Only this metric (repeatable); default: all five")
+    parser.add_argument("--metric", action="append", help="Only this metric (repeatable), e.g. --metric faithfulness")
     parser.add_argument("--limit", type=int, default=None, help="Only the first N answers")
     args = parser.parse_args()
 
@@ -48,6 +48,7 @@ def main() -> int:
 
     load_env_file()  # judge API keys come from .env, like the server's
     try:
+        from agentic_chatbot.evals import deepeval_adapter
         from agentic_chatbot.evals.deepeval_adapter import METRICS, JudgeLLM, render, score_report
     except ImportError as exc:
         print(f"{exc}. Install the eval dependencies: pip install -r requirements-eval.txt")
@@ -55,7 +56,7 @@ def main() -> int:
     from agentic_chatbot.evals.judge import build_judge
 
     provider = args.judge_provider or os.getenv("EVAL_JUDGE_PROVIDER") or "gemini"
-    names = args.metric or list(METRICS)
+    names = args.metric or list(getattr(deepeval_adapter, group))
     if unknown := [n for n in names if n not in METRICS]:
         print(f"Unknown metric {unknown[0]!r}. Choose from: {', '.join(METRICS)}")
         return 2
@@ -71,7 +72,9 @@ def main() -> int:
         print(f"Couldn't score the report: {getattr(exc, 'public_message', None) or exc}")
         return 2
     markdown = render(result, names)
-    report.with_name("deepeval.md").write_text(markdown, encoding="utf-8")
+    # The file keeps every metric scored so far, whichever command scored it.
+    scored = [n for n in METRICS if any(n in case for case in result["cases"].values())]
+    report.with_name("deepeval.md").write_text(render(result, scored), encoding="utf-8")
     print(f"\n{markdown}\n{llm.calls} judge calls this run. Saved {report.with_name('deepeval.md')}")
     return 1 if result["stopped"] else 0
 

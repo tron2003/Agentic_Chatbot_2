@@ -17,7 +17,9 @@ from agentic_chatbot.exception.exception import VectorStoreException
 from agentic_chatbot.logging.logging_utils import ExecutionTimer
 from agentic_chatbot.nodes.answer_guard import finish_answer
 from agentic_chatbot.nodes.events import emit, step
+from agentic_chatbot.nodes.plain_call import answer_without_tools
 from agentic_chatbot.prompts.rag_prompt import build_rag_prompt, passages_block
+from agentic_chatbot.services.prompt_guard import asks_for_prompt, with_reminder
 from agentic_chatbot.services.retrieval import retrieve
 from agentic_chatbot.services.untrusted import report, with_data
 from agentic_chatbot.utils.message_builder import context_window, latest_user_text, message_text, strip_think
@@ -72,8 +74,11 @@ async def rag_node(state: Chatbot, config: RunnableConfig) -> dict:
         # The passages go into the user turn, fenced as data (services/untrusted.py), not into the system prompt.
         block, flagged = passages_block(docs)
         report(flagged, step_id="safety-rag")
-        messages = [SystemMessage(content=build_rag_prompt(state.summary, state.user_memories)),
+        messages = [SystemMessage(content=with_reminder(build_rag_prompt(state.summary, state.user_memories), question)),
                     *with_data(context_window(state.messages), block)]
-        response = await get_llm("main").ainvoke(messages, config=config)
-        answer, meta = finish_answer(strip_think(message_text(response.content)), response, question, route="rag")
+        quiet = asks_for_prompt(question)
+        call_config = {**config, "tags": [*config.get("tags", []), "nostream"]} if quiet else config
+        response = await answer_without_tools(get_llm("main"), messages, call_config)
+        answer, meta = finish_answer(strip_think(message_text(response.content)), response, question,
+                                     streamed=not quiet, route="rag")
         return {"messages": [AIMessage(content=answer, id=response.id, response_metadata=meta)]}

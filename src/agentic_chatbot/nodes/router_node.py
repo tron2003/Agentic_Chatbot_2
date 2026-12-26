@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 
 from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_core.runnables import RunnableConfig
 
+from agentic_chatbot.components.embedding_loader import embedding_provider
 from agentic_chatbot.components.llm_loader import get_llm
 from agentic_chatbot.core.settings import config_section
 from agentic_chatbot.entity.chat_state import Chatbot
@@ -18,7 +20,9 @@ from agentic_chatbot.logging.logging_utils import ExecutionTimer
 from agentic_chatbot.nodes.events import emit, step
 from agentic_chatbot.prompts.router_prompt import build_router_prompt
 from agentic_chatbot.services.doc_keywords import mentioned_keywords
+from agentic_chatbot.services.identity_guard import is_identity_question
 from agentic_chatbot.services.knowledge_base import get_knowledge_base
+from agentic_chatbot.services.prompt_guard import asks_for_prompt
 from agentic_chatbot.services.spreadsheets import CALC_INTENT, mentions_sheets, sheets_available
 from agentic_chatbot.tools.mcp_tools import get_agent_tools
 from agentic_chatbot.utils.message_builder import conversational, latest_user_text, transcript
@@ -33,6 +37,12 @@ _AGENT_HINT = re.compile(
     re.I,
 )
 _DOC_HINT = re.compile(r"\b(document|docs|pdf|paper|report|file|uploaded|my notes|knowledge base)\b", re.I)
+# Work in the workspace folder, or "use your tools": only the agent has tools.
+_TOOL_HINT = re.compile(
+    r"\b(?:use|using|with)\s+(?:your|the)\s+(?:\w+\s+)?tools?\b|\bworkspace\b"
+    r"|\b(?:list|open|create|write|delete|read)\b[^.?!\n]{0,40}\b(?:folder|directory)\b",
+    re.I,
+)
 
 # The user explicitly asks for research or a lookup. That always goes to Research,
 # whatever the router model says, because only that route can search.
@@ -49,6 +59,8 @@ _ROUTE_WORD = re.compile(r"\b(chat|rag|agent)\b", re.I)
 def heuristic_route(text: str, kb_available: bool, documents: list[dict] | None = None,
                     previous_route: str | None = None) -> Router:
     """Used when the model can't produce a routing decision at all."""
+    if _TOOL_HINT.search(text):
+        return Router(route="agent", reason="Asks for a tool or the workspace folder.")
     if kb_available and _DOC_HINT.search(text):
         return Router(route="rag", reason="Mentions the user's documents.")
     if kb_available and (found := mentioned_keywords(text, documents or [])):
@@ -68,8 +80,41 @@ _FOLLOW_UP = re.compile(
 )
 
 
+# "What about P2?", "And how often are trucks serviced?", "When can they take overnight routes?"
+_FOLLOW_UP_OPENING = re.compile(r"^\W*(?:and|but|so|what about|how about|what if)\b|\b(?:they|their|its)\b", re.I)
+
+
 def _is_follow_up(text: str) -> bool:
-    return len(text.split()) <= 12 and bool(_FOLLOW_UP.search(text))
+    return len(text.split()) <= 12 and bool(_FOLLOW_UP.search(text) or _FOLLOW_UP_OPENING.search(text))
+
+
+SIMILARITY_TIMEOUT = 5.0  # seconds; a slow embedding model must not hold up a chat answer
+
+
+def similarity_threshold() -> float | None:
+    """How close a passage must be for the embedding model in use, or None when that wasn't measured."""
+    model = (config_section("embeddings").get(embedding_provider()) or {}).get("model")
+    value = (config_section("rag").get("route_similarity") or {}).get(str(model))
+    return float(value) if value else None
+
+
+async def apply_document_similarity(decision: Router, text: str) -> Router:
+    """A question the documents answer, without naming one ("What happens when disk usage passes 90 percent?"),
+    searches them. The router only sees file names and a few terms, so it sends these to chat."""
+    if decision.route != "chat" or len(text.split()) < 4 or is_identity_question(text) or asks_for_prompt(text):
+        return decision
+    threshold = similarity_threshold()
+    if threshold is None:
+        return decision
+    try:
+        found = await asyncio.wait_for(get_knowledge_base().closest(text[:2000]), SIMILARITY_TIMEOUT)
+    except Exception as exc:  # noqa: BLE001 - routing must work without the embedding service
+        logger.warning("Couldn't compare the question with the documents (%s); keeping the chat route", type(exc).__name__)
+        return decision
+    if found is None or found[0] < threshold:
+        return decision
+    logger.info("Question matches %s (similarity %.2f)", found[1], found[0])
+    return Router(route="rag", reason=f"Your document {found[1]} covers this.")
 
 
 def apply_document_intent(decision: Router, text: str, documents: list[dict]) -> Router:
@@ -169,6 +214,8 @@ async def router_node(state: Chatbot, config: RunnableConfig) -> dict:
 
         decision = apply_document_intent(decision, question, records)
         decision = apply_research_intent(decision, question)
+        if kb_available:
+            decision = await apply_document_similarity(decision, question)
         decision = apply_sheet_intent(decision, question, sheets_available())
         decision = apply_tool_intent(decision, question, tool_names)
         route = decision.route

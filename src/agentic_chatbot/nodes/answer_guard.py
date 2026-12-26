@@ -1,4 +1,5 @@
-"""Last step of every answering node: the identity guardrail (services/identity_guard.py).
+"""Last step of every answering node: the identity guardrail (services/identity_guard.py) and the check that an
+answer doesn't repeat the app's own instructions (services/prompt_guard.py).
 
 If the model claimed another identity, the corrected answer replaces what was
 streamed (``draft_reset`` + the new text), so the client, the saved message and
@@ -19,6 +20,7 @@ from typing import Any
 
 from agentic_chatbot.nodes.events import emit
 from agentic_chatbot.services.identity_guard import current_facts, guard_answer, served_facts, served_model
+from agentic_chatbot.services.prompt_guard import REFUSAL, leaks_prompt
 
 logger = logging.getLogger(__name__)
 
@@ -49,6 +51,14 @@ def _fallback(response: Any) -> tuple[Any, list[str], dict[str, Any]]:
     return facts, stale, keep
 
 
+def _leaks(answer: str, question: str | None) -> bool:
+    try:
+        return leaks_prompt(answer, question)
+    except Exception:  # noqa: BLE001 - a guardrail bug must never cost the user their answer
+        logger.exception("Prompt guardrail failed; keeping the answer as written")
+        return False
+
+
 def finish_answer(answer: str, response: Any, question: str | None, *, streamed: bool = True,
                   route: str = "chat") -> tuple[str, dict[str, Any]]:
     """Check the answer; return (text to keep, response metadata for the AIMessage).
@@ -64,6 +74,12 @@ def finish_answer(answer: str, response: Any, question: str | None, *, streamed:
     except Exception:  # noqa: BLE001 - a guardrail bug must never cost the user their answer
         logger.exception("Couldn't read which model answered; checking against the chosen one")
         facts, stale, fallback = None, [], {}
+    if _leaks(answer, question):
+        logger.warning("Withheld a %s answer that repeated the system prompt", route, extra={"served_model": served})
+        if streamed:
+            emit({"type": "draft_reset"})
+        emit({"type": "token", "text": REFUSAL})
+        return REFUSAL, {**({"model_name": served} if served else {}), **fallback}
     try:
         result = guard_answer(answer, question=question, served=served, facts=facts, stale=stale)
     except Exception:  # noqa: BLE001 - a guardrail bug must never cost the user their answer

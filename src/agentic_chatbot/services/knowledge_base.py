@@ -368,6 +368,24 @@ class KnowledgeBase:
                 logger.warning("Rerank failed, keeping vector order: %s", exc)
         return docs[:k]
 
+    async def closest(self, query: str) -> tuple[float, str] | None:
+        """(cosine similarity, document name) of the passage nearest to ``query`` in the current scope, or None
+        without documents. For routing: one embedding, no reranking."""
+        docs = await self.documents()
+        if not docs:
+            return None
+        await ensure_embeddings_ready()
+        store = await asyncio.to_thread(get_vector_store)
+        ids = frozenset(d["id"] for d in docs)
+        found = await run_embedding(store.similarity_search_with_score, query, k=1, filter=_vector_filter(store, ids),
+                                    what="checking your documents")
+        if not found:
+            return None
+        doc, score = found[0]
+        if hasattr(store, "collection_name"):  # PGVector returns the cosine distance
+            score = 1 - score
+        return float(score), doc.metadata.get("source_name", "a document")
+
     async def get_passage(self, doc_id: str, chunk: int) -> Document | None:
         """One stored passage by document and position (``<doc_id>:<chunk>``), or None."""
         record = await get_store().get_document(doc_id)

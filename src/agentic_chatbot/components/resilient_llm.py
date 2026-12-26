@@ -93,6 +93,11 @@ _TOO_LARGE = ("request too large", "request entity too large", "context_length_e
               "maximum context length", "reduce your message size", "prompt is too long")
 
 
+def called_a_missing_tool(exc: BaseException) -> bool:
+    """Groq's error when the model calls a tool in a request that has none (nodes/plain_call.py asks again)."""
+    return "tool choice is none" in str(exc).lower()
+
+
 def classify(exc: BaseException) -> tuple[str, float | None]:
     """(kind, retry-after seconds). Kinds: rate_limit, timeout, unavailable, auth, missing_model,
     too_large, bad_request, error. The first three are temporary.
@@ -106,6 +111,8 @@ def classify(exc: BaseException) -> tuple[str, float | None]:
     text = str(exc).lower()
     if isinstance(exc, (TimeoutError, asyncio.TimeoutError)) or "Timeout" in name:
         return "timeout", None
+    if called_a_missing_tool(exc):  # the model's mistake, not an outage: three of these paused Groq for everyone
+        return "bad_request", None
     if status == 413 or any(s in text for s in _TOO_LARGE):
         return "too_large", None
     if status == 429 or "RateLimit" in name or "rate limit" in text:

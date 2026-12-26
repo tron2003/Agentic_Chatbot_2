@@ -43,6 +43,7 @@ from agentic_chatbot.nodes.events import emit, step
 from agentic_chatbot.prompts.agent_prompt import FINALIZE_INSTRUCTION, build_agent_prompt
 from agentic_chatbot.services import connections
 from agentic_chatbot.services.knowledge_base import get_knowledge_base
+from agentic_chatbot.services.prompt_guard import with_reminder
 from agentic_chatbot.services.tool_policy import decide, server_of, tool_key
 from agentic_chatbot.services.untrusted import Fenced, fence, report
 from agentic_chatbot.tools.mcp_tools import get_agent_tools
@@ -241,7 +242,8 @@ async def agent_node(state: Chatbot, config: RunnableConfig) -> dict:
         llm = get_llm("main").bind_tools(tools)
         settings = connections.tool_settings()
 
-        system = SystemMessage(content=build_agent_prompt(list(loop.by_name), state.summary, state.user_memories))
+        system = SystemMessage(content=with_reminder(
+            build_agent_prompt(list(loop.by_name), state.summary, state.user_memories), latest_user_text(state.messages)))
         resuming = bool(state.agent_scratch and state.pending_actions and state.action_decisions)
 
         if resuming:

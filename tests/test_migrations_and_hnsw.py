@@ -130,3 +130,23 @@ def test_postgres_query_plan_uses_the_index(pg_store):
         plan = "\n".join(r[0] for r in conn.execute(text("EXPLAIN " + sql), {"q": str([0.1] * 32), "limit": 5}))
         conn.rollback()
     assert vector_index.index_name(target.collection_id) in plan, plan
+
+
+@needs_pg
+def test_postgres_closest_is_a_similarity_not_a_distance(pg_store, monkeypatch):
+    """Routing compares it with rag.route_similarity: 1 is the same text. PGVector itself returns a distance."""
+    import asyncio
+
+    from agentic_chatbot.services import knowledge_base
+
+    kb = knowledge_base.KnowledgeBase()
+
+    async def documents():
+        return [{"id": "d2"}]
+
+    monkeypatch.setattr(kb, "documents", documents)
+    monkeypatch.setattr(knowledge_base, "get_vector_store", lambda: pg_store)
+    score, _ = asyncio.run(kb.closest("passage 42 about topic 0"))
+    assert score == pytest.approx(1.0, abs=1e-4)
+    other, _ = asyncio.run(kb.closest("passage 43 about topic 1"))  # the same text exists, but in document d3
+    assert other < 0.99

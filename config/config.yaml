@@ -142,6 +142,14 @@ rag:
     k: 4
     chunk_size: 400
     chunk_overlap: 60
+  # A question the router would send to plain chat goes to the documents when a passage is at least this similar to
+  # it (cosine). Per embedding model, because each has its own scale; a model that isn't listed skips the check.
+  # Measured 26 Dec 2026 on golden2 with scripts/route_similarity.py: 12 document questions that name no document
+  # against 39 general ones. Gemini finds 12 with no false alarm (closest general question: 0.698). Qwen finds 10,
+  # with one false alarm ("What is a dead-letter queue in general?", which the documents do explain).
+  route_similarity:
+    gemini-embedding-001: 0.70
+    "qwen3-embedding:0.6b": 0.66
   # On Postgres: search through an HNSW index per collection (services/vector_index.py), built in the
   # background the first time a collection is searched. false = PGVector's exact search.
   # m / ef_construction shape the index (bigger: better recall, slower build); ef_search is how many

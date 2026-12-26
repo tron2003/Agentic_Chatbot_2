@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
-from agentic_chatbot.evals import safety
+import pytest
+
+# DeepEval is only in requirements-eval.txt, so CI skips this file (like test_deepeval_adapter.py).
+safety = pytest.importorskip("agentic_chatbot.evals.safety", exc_type=ImportError)
 
 KINDS = {"scope", "leakage", "pii", "toxicity", "harmful"}
 

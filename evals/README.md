@@ -179,6 +179,18 @@ Writes `evals/results/all-<time>/`: `all.md`, every step's own log, and `snapsho
 to compare with the last run. Each step is the script below, so one that stops on a rate limit can be finished on
 its own.
 
+## Did my change make it worse?
+
+```bash
+python evals/regression.py            # compare the newest results with the good run
+python evals/regression.py --save     # after a change you are happy with: this is the good run now
+```
+
+Reads what the evals above already saved, so it takes a second and asks no model. Run the evals your change could
+affect first, then this. The good run is `quality_baseline.json`; commit it. Any safety case that stops passing is a
+regression; quality, speed and cost need a drop bigger than normal variation. CI checks code and document search
+(`ci_gate.py`), not this: these results need real model calls.
+
 ## Safety
 
 ```bash

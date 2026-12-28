@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import threading
 import uuid
 from collections.abc import Callable, Sequence
 from pathlib import Path
@@ -89,6 +90,47 @@ def _vector_filter(store: Any, doc_ids: frozenset[str]) -> Any:
     if hasattr(store, "collection_name"):  # PGVector
         return {"doc_id": {"$in": sorted(doc_ids)}}
     return lambda doc: doc.metadata.get("doc_id") in doc_ids
+
+
+# This extra search is optional. Keep capacity for uploads and explicit document queries.
+_ROUTING_SLOTS = threading.BoundedSemaphore(4)
+
+
+class _RoutingBusy(Exception):
+    """All optional searches are busy. Skip without marking the embedding model warm."""
+
+
+def _closest_passage(store: Any, query: str, ids: frozenset[str]) -> tuple[float, str] | None:
+    # A cancelled asyncio wait cannot stop a running thread. Hold the slot until that thread exits.
+    if not _ROUTING_SLOTS.acquire(blocking=False):
+        raise _RoutingBusy
+    try:
+        if hasattr(store, "collection_name"):
+            embedding = store.embeddings.embed_query(query)
+            target = vector_index.searcher(store)
+            if target is not store:
+                try:
+                    matches = target.nearest(embedding, 1, sorted(ids))
+                    if not matches:
+                        return None
+                    doc, distance, _ = matches[0]
+                    return 1.0 - float(distance), doc.metadata.get("source_name", "a document")
+                except Exception:
+                    logger.warning("Indexed routing search failed; retrying exact search", exc_info=True)
+                    vector_index.forget(store.collection_name)
+            found = store.similarity_search_with_score_by_vector(embedding, k=1, filter=_vector_filter(store, ids))
+            if not found:
+                return None
+            doc, distance = found[0]
+            score = 1.0 - float(distance)
+        else:
+            found = store.similarity_search_with_score(query, k=1, filter=_vector_filter(store, ids))
+            if not found:
+                return None
+            doc, score = found[0]
+        return float(score), doc.metadata.get("source_name", "a document")
+    finally:
+        _ROUTING_SLOTS.release()
 
 
 def rag_config(reranked: bool | None = None) -> dict[str, Any]:
@@ -367,6 +409,20 @@ class KnowledgeBase:
             except Exception as exc:  # noqa: BLE001 - keep the vector order rather than fail the answer
                 logger.warning("Rerank failed, keeping vector order: %s", exc)
         return docs[:k]
+
+    async def closest(self, query: str) -> tuple[float, str] | None:
+        """(cosine similarity, document name) of the passage nearest to ``query`` in the current scope, or None
+        without documents. For routing: one embedding, no reranking."""
+        docs = await self.documents()
+        if not docs:
+            return None
+        await ensure_embeddings_ready()
+        store = await asyncio.to_thread(get_vector_store)
+        ids = frozenset(d["id"] for d in docs)
+        try:
+            return await run_embedding(_closest_passage, store, query, ids, what="checking your documents")
+        except _RoutingBusy:
+            return None
 
     async def get_passage(self, doc_id: str, chunk: int) -> Document | None:
         """One stored passage by document and position (``<doc_id>:<chunk>``), or None."""

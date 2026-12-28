@@ -30,6 +30,7 @@ os.environ.update(
         "AUTH_ENABLED": "false",       # accounts off unless a test turns them on (a developer's .env may say true)
         "RATE_LIMIT_PER_MINUTE": "1000",
         "DEMO_TOKEN_DELAY": "0",
+        "HOLD_ANSWER_DRAFTS": "false",
         "LOG_LEVEL": "WARNING",
         "INTEGRATIONS_CONFIG_PATH": str(ROOT / "tests" / "_no_integrations.yaml"),
         # Never send real email or touch a real bucket, whatever a developer's .env holds. Set here, before .env

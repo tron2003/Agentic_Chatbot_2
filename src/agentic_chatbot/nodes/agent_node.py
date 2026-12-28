@@ -38,11 +38,12 @@ from agentic_chatbot.core.settings import config_section, get_settings
 from agentic_chatbot.entity.chat_state import Chatbot
 from agentic_chatbot.integrations.registry import tool_titles
 from agentic_chatbot.logging.logging_utils import ExecutionTimer
-from agentic_chatbot.nodes.answer_guard import finish_answer
+from agentic_chatbot.nodes.answer_guard import answer_config, finish_answer
 from agentic_chatbot.nodes.events import emit, step
 from agentic_chatbot.prompts.agent_prompt import FINALIZE_INSTRUCTION, build_agent_prompt
 from agentic_chatbot.services import connections
 from agentic_chatbot.services.knowledge_base import get_knowledge_base
+from agentic_chatbot.services.prompt_guard import with_reminder
 from agentic_chatbot.services.tool_policy import decide, server_of, tool_key
 from agentic_chatbot.services.untrusted import Fenced, fence, report
 from agentic_chatbot.tools.mcp_tools import get_agent_tools
@@ -241,7 +242,10 @@ async def agent_node(state: Chatbot, config: RunnableConfig) -> dict:
         llm = get_llm("main").bind_tools(tools)
         settings = connections.tool_settings()
 
-        system = SystemMessage(content=build_agent_prompt(list(loop.by_name), state.summary, state.user_memories))
+        question = latest_user_text(state.messages)
+        call_config, quiet = answer_config(config, question)
+        system = SystemMessage(content=with_reminder(
+            build_agent_prompt(list(loop.by_name), state.summary, state.user_memories), question))
         resuming = bool(state.agent_scratch and state.pending_actions and state.action_decisions)
 
         if resuming:
@@ -268,7 +272,7 @@ async def agent_node(state: Chatbot, config: RunnableConfig) -> dict:
             last_round = iteration >= loop.max_iterations
             if last_round:
                 history.append(HumanMessage(content=FINALIZE_INSTRUCTION))
-            response: AIMessage = await llm.ainvoke(history, config=config)
+            response: AIMessage = await llm.ainvoke(history, config=call_config)
             history.append(response)
 
             if not response.tool_calls or last_round:
@@ -277,7 +281,7 @@ async def agent_node(state: Chatbot, config: RunnableConfig) -> dict:
 
             thought = strip_think(message_text(response.content))
             emit({"type": "draft_reset"})
-            if thought:
+            if thought and not quiet:
                 step("thinking", "Planning", thought)
             logger.info("Agent iteration %d: %d tool call(s)", iteration + 1, len(response.tool_calls))
 
@@ -313,7 +317,7 @@ async def agent_node(state: Chatbot, config: RunnableConfig) -> dict:
         answer = strip_think(message_text(final.content)) if final else ""
         meta: dict[str, Any] = {}
         if answer:
-            answer, meta = finish_answer(answer, final, latest_user_text(state.messages), route="agent")
+            answer, meta = finish_answer(answer, final, question, streamed=not quiet, route="agent")
         else:
             answer = "I couldn't put together an answer from the tool results. Try rephrasing the question."
         return {"messages": [AIMessage(content=answer, response_metadata=meta)], **CLEARED}

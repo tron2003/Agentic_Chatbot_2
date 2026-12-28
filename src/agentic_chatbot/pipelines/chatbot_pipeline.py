@@ -131,17 +131,23 @@ class ChatbotPipeline:
             message = HumanMessage(content=message)
         return await self.workflow.ainvoke({"messages": [message]}, config=self._config(thread_id))
 
-    async def regenerate_checkpoint(self, thread_id: str) -> str | None:
-        """ID of the checkpoint where the latest user message entered the thread.
-
-        Resuming from it re-runs the graph for that same message on a new
-        branch, which is how "regenerate response" works without duplicating
-        the question in memory.
-        """
+    async def regeneration_checkpoints(self, thread_id: str) -> tuple[str, dict[str, Any]] | None:
+        """Return the input to replay and the original thread head to recover on failure."""
+        head = None
         async for snapshot in self.workflow.aget_state_history(self._config(thread_id)):
+            if head is None:
+                head = snapshot.config
             if (snapshot.metadata or {}).get("source") == "input":
-                return snapshot.config["configurable"]["checkpoint_id"]
+                return snapshot.config["configurable"]["checkpoint_id"], head
         return None
+
+    async def restore_regeneration(self, thread_id: str, head: dict[str, Any], attempt_id: str) -> None:
+        """Make the original checkpoint current only if this attempt still owns the latest state."""
+        current = await self.workflow.aget_state(self._config(thread_id))
+        if (current.metadata or {}).get("regeneration_id") != attempt_id:
+            return
+        # Fork the completed state without replaying the model, tools or memory updates.
+        await self.workflow.aupdate_state(head, None, as_node=END)
 
     async def pending_approval(self, thread_id: str) -> list[dict] | None:
         """The actions a paused run is waiting on, or None when nothing is waiting."""
@@ -157,7 +163,7 @@ class ChatbotPipeline:
                      user_id: str | None = None, interactive: bool = False,
                      resume: Any = None, scope: Scope | None = None,
                      callbacks: Sequence[Any] | None = None,
-                     trace: TurnTrace | None = None) -> AsyncIterator[dict[str, Any]]:
+                     trace: TurnTrace | None = None, regeneration_id: str | None = None) -> AsyncIterator[dict[str, Any]]:
         """Run one turn. ``message`` is the new user text, a full message history
         (used for stateless OpenAI-compatible calls), or None to resume a checkpoint.
         ``mode="deep_research"`` forces the Deep research route and a full report.
@@ -168,6 +174,8 @@ class ChatbotPipeline:
         if scope is not None:
             set_scope(scope)  # the project this turn belongs to; every node and tool reads it (core/scope.py)
         config = self._config(thread_id, checkpoint_id, user_id, interactive)
+        if regeneration_id:
+            config["metadata"] = {"regeneration_id": regeneration_id}
         if callbacks:
             config["callbacks"] = list(callbacks)
         if trace is not None:

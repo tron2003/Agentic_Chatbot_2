@@ -27,7 +27,7 @@ After the block the section is still the same one, and this sentence is only her
 
 def _load(tmp_path, name, text, size=130, display=""):
     path = tmp_path / name
-    path.write_text(text, encoding="utf-8")
+    path.write_text(text, encoding="utf-8", newline="\n")
     return DocumentLoader(size, 0).load_documents(path, display)
 
 

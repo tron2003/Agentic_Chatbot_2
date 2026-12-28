@@ -35,7 +35,7 @@ Every node calls the model with a single system message, and the conversation wi
 
 The web API sends one JSON object per `data:` line over `text/event-stream`.
 
-Chat, document Q&A, agent and research nodes use `answer_config()` to decide when to show model text. By default, production holds drafts until `finish_answer()` checks them. Development streams ordinary drafts immediately. `HOLD_ANSWER_DRAFTS` overrides the environment default. Recognized requests for private instructions or model identity always wait for checks. Progress events continue while text is held.
+Chat, document Q&A, agent and research nodes use `answer_config()` to decide when to show model text. Ordinary drafts stream by default in every environment. Recognized requests for private instructions or model identity always wait for checks. Setting `HOLD_ANSWER_DRAFTS=true` holds all drafts while progress events continue. If the prompt check raises an exception, only requests classified as asking for private instructions receive the refusal. The identity check still runs for other answers.
 
 | `type` | Payload | Meaning |
 |---|---|---|
@@ -63,7 +63,7 @@ Table names are prefixed `chatbot_`, so they can't collide with the `chat_histor
 
 ### Regenerate
 
-`regenerate_checkpoint()` finds the checkpoint where the latest user message entered (`metadata.source == "input"`). Streaming from there with no new input runs the graph on a new branch without duplicating the question.
+`regeneration_checkpoints()` finds the latest user input and the current thread head. Streaming from that input runs the graph on a new branch without duplicating the question. If regeneration fails, stops or returns an empty answer, the service restores the previous checkpoint only while the original reply is still last and the graph still belongs to that regeneration attempt.
 
 The chat store keeps the previous assistant message until a replacement answer or approval request is ready. It replaces the message atomically only if its ID still matches the last message. A failed, interrupted or empty generation leaves the saved answer intact. If another message arrived in the meantime, the service returns `STALE_TURN`.
 

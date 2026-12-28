@@ -59,9 +59,7 @@ def answer_config(config: RunnableConfig, question: str) -> tuple[RunnableConfig
     tags = config.get("tags") or []
     if "nostream" in tags:
         return config, True
-    settings = get_settings()
-    hold = settings.hold_answer_drafts if settings.hold_answer_drafts is not None else settings.is_production
-    if hold or asks_for_prompt(question) or is_identity_question(question):
+    if get_settings().hold_answer_drafts or asks_for_prompt(question) or is_identity_question(question):
         return {**config, "tags": [*tags, "nostream"]}, True
     return config, False
 
@@ -70,8 +68,8 @@ def _leaks(answer: str, question: str | None) -> bool:
     try:
         return leaks_prompt(answer, question)
     except Exception:
-        logger.exception("Prompt check failed; withholding the unchecked answer")
-        return True
+        logger.exception("Prompt check failed, falling back to the request classification")
+        return asks_for_prompt(question or "")
 
 
 def finish_answer(answer: str, response: Any, question: str | None, *, streamed: bool = True,

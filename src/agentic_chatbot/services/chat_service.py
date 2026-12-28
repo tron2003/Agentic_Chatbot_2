@@ -28,6 +28,7 @@ import uuid
 from collections.abc import AsyncIterator
 from typing import Any
 
+from anyio import CancelScope
 from langchain_core.messages import HumanMessage
 
 from agentic_chatbot.components.llm_loader import describe_llm, get_llm
@@ -159,7 +160,7 @@ class ChatTurn:
     def __init__(self, pipeline: ChatbotPipeline, store: ChatStore, *, conversation_id: str, is_new: bool,
                  message: str | None, model_message: str | None, user_message_id: str | None,
                  checkpoint_id: str | None = None, source: str = "web", mode: str = "auto",
-                 replacing_id: str | None = None,
+                 replacing_id: str | None = None, previous_head: dict[str, Any] | None = None,
                  user_id: str | None = None, resume: dict[str, str] | None = None, prior: dict | None = None,
                  project_id: str | None = None, own_keys: tuple[user_keys.UserKey, ...] = ()):
         self.pipeline = pipeline
@@ -171,6 +172,7 @@ class ChatTurn:
         self.user_message_id = user_message_id
         self.checkpoint_id = checkpoint_id
         self.replacing_id = replacing_id
+        self.previous_head = previous_head
         self.source = source
         self.mode = mode
         self.user_id = user_id
@@ -229,6 +231,16 @@ class ChatTurn:
             **extra,
         }
 
+    async def _restore_regeneration(self) -> None:
+        if not self.previous_head or not self.replacing_id:
+            return
+        try:
+            history = await self.store.get_messages(self.conversation_id)
+            if history and history[-1]["id"] == self.replacing_id:
+                await self.pipeline.restore_regeneration(self.conversation_id, self.previous_head, self.assistant_id)
+        except Exception:
+            logger.exception("Could not restore conversation memory after regeneration")
+
     async def events(self) -> AsyncIterator[dict[str, Any]]:
         user_keys.set_user_keys(self.own_keys)  # before the pipeline and title tasks copy this context
         self.trace = tracing.start_turn(conversation_id=self.conversation_id, source=self.source, mode=self.mode,
@@ -238,7 +250,7 @@ class ChatTurn:
         acc = _Accumulator.from_message(self.prior) if self.prior else _Accumulator()
         queue: asyncio.Queue = asyncio.Queue()
         sentinel = object()
-        persisted = False
+        settled = False
 
         yield {
             "type": "meta",
@@ -255,7 +267,8 @@ class ChatTurn:
                 async for ev in self.pipeline.stream(self.conversation_id, self.model_message, self.checkpoint_id,
                                                      mode=self.mode, user_id=self.user_id,
                                                      interactive=self.interactive, resume=self.resume, scope=scope,
-                                                     callbacks=[self.usage], trace=self.trace):
+                                                     callbacks=[self.usage], trace=self.trace,
+                                                     regeneration_id=self.assistant_id if self.replacing_id else None):
                     await queue.put(ev)
                 await queue.put(sentinel)
             except asyncio.CancelledError:
@@ -278,10 +291,12 @@ class ChatTurn:
                 if isinstance(item, BaseException):
                     logger.error("Chat turn failed", exc_info=item)
                     err = public_error(item)
-                    yield {"type": "error", **err, "request_id": get_request_id()}
-                    if not self.replacing_id and acc.content.strip():
+                    if self.replacing_id:
+                        await self._restore_regeneration()
+                    elif acc.content.strip():
                         await self._persist(acc, started, failed=True)
-                    persisted = True
+                    settled = True
+                    yield {"type": "error", **err, "request_id": get_request_id()}
                     return
                 acc.apply(item)
                 if item.get("type") != "answer":
@@ -300,17 +315,20 @@ class ChatTurn:
 
             if self.replacing_id:
                 if not (acc.answer or "").strip() and not acc.pending:
+                    await self._restore_regeneration()
+                    settled = True
                     yield {"type": "error", "code": "EMPTY_ANSWER", "message": "No new answer was produced."}
                     return
                 stored = await self.store.replace_last_assistant(
                     self.conversation_id, self.replacing_id, self.assistant_id, acc.content.strip(), self._metadata(acc, started)
                 )
                 if stored is None:
+                    settled = True  # A newer turn owns the conversation.
                     yield {"type": "error", "code": "STALE_TURN", "message": "The conversation changed. Please reopen it."}
                     return
             else:
                 stored = await self._persist(acc, started)
-            persisted = True
+            settled = True
             await self._record_usage()
             yield {"type": "done", "message": stored}
             if acc.pending:
@@ -334,7 +352,12 @@ class ChatTurn:
                 producer.cancel()
             if title_task and not title_task.done():
                 title_task.cancel()
-            if not self.replacing_id and not persisted and acc.content.strip():
+            if self.replacing_id and not settled:
+                # Finish cancellation writes before recovery, even on an SSE disconnect.
+                with CancelScope(shield=True):
+                    await asyncio.gather(producer, return_exceptions=True)
+                    await self._restore_regeneration()
+            elif not settled and acc.content.strip():
                 # Client stopped the generation: keep what was produced so far.
                 _spawn(self._persist(acc, started, stopped=True))
             if self.usage.tokens and not self._usage_recorded:
@@ -391,15 +414,16 @@ async def prepare_turn(pipeline: ChatbotPipeline, store: ChatStore, *, conversat
         if not existing:
             raise TurnError(404, "Conversation not found.")
         history = await store.get_messages(conversation_id)
-        checkpoint_id = await pipeline.regenerate_checkpoint(conversation_id)
-        if not checkpoint_id:
+        checkpoints = await pipeline.regeneration_checkpoints(conversation_id)
+        if not checkpoints:
             raise TurnError(409, "There is no answer to regenerate in this conversation.")
+        checkpoint_id, previous_head = checkpoints
         await _check_quota(own_key=bool(keys))
         replacing_id = history[-1]["id"] if history and history[-1]["role"] == "assistant" else None
         await quotas.record_message(current_user_id())
         return ChatTurn(pipeline, store, conversation_id=conversation_id, is_new=False, message=None,
                         model_message=None, user_message_id=None, checkpoint_id=checkpoint_id, source=source,
-                        replacing_id=replacing_id,
+                        replacing_id=replacing_id, previous_head=previous_head,
                         user_id=user_id, project_id=existing.get("project_id"), own_keys=keys)
 
     if not message:

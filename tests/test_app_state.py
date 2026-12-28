@@ -345,6 +345,44 @@ def test_postgres_user_keys_and_account_deletion():
 
 
 @needs_pg
+def test_postgres_failed_regeneration_restores_only_its_own_checkpoint(monkeypatch):
+    from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+
+    from agentic_chatbot.nodes import chat_node
+    from agentic_chatbot.pipelines.chatbot_pipeline import ChatbotPipeline
+
+    class BrokenWriter:
+        async def ainvoke(self, messages, config):
+            raise RuntimeError("interrupted model")
+
+    async def scenario():
+        conv = uuid.uuid4().hex
+        config = {"configurable": {"thread_id": conv}}
+        async with AsyncPostgresSaver.from_conn_string(TEST_DB_URI) as saver:
+            await saver.setup()
+            pipeline = ChatbotPipeline(checkpointer=saver)
+            try:
+                first = [e async for e in pipeline.stream(conv, "Hello")]
+                original = next(e["content"] for e in first if e["type"] == "answer")
+                checkpoint, head = await pipeline.regeneration_checkpoints(conv)
+                monkeypatch.setattr(chat_node, "get_llm", lambda role: BrokenWriter())
+                with pytest.raises(RuntimeError, match="interrupted model"):
+                    async for _ in pipeline.stream(conv, checkpoint_id=checkpoint, regeneration_id="attempt"):
+                        pass
+                await pipeline.restore_regeneration(conv, head, "other")
+                latest = await pipeline.workflow.aget_state(config)
+                assert latest.metadata["regeneration_id"] == "attempt"
+                await pipeline.restore_regeneration(conv, head, "attempt")
+                restored = await pipeline.workflow.aget_state(config)
+                assert [m.content for m in restored.values["messages"]] == ["Hello", original]
+            finally:
+                await saver.adelete_thread(conv)
+
+    with asyncio.Runner(loop_factory=asyncio.SelectorEventLoop) as runner:
+        runner.run(scenario())
+
+
+@needs_pg
 def test_postgres_regeneration_replaces_only_the_expected_answer():
     from agentic_chatbot.services.store import PostgresStore
 

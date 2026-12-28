@@ -1,5 +1,7 @@
 import asyncio
 
+import pytest
+
 from tests.conftest import parse_sse
 
 
@@ -83,6 +85,32 @@ def test_follow_up_and_regenerate(client, stream):
     assert humans == ["hello", "what is 2 + 2?"]
 
 
+@pytest.mark.parametrize("failure", ["exception", "empty"])
+def test_failed_regeneration_restores_model_memory(client, stream, monkeypatch, failure):
+    from langchain_core.messages import AIMessage
+
+    from agentic_chatbot.nodes import chat_node
+
+    calls = []
+
+    class Writer:
+        async def ainvoke(self, messages, config):
+            calls.append([m.content for m in messages if m.type != "system"])
+            if len(calls) == 2:
+                if failure == "exception":
+                    raise RuntimeError("interrupted model")
+                return AIMessage(content="")
+            return AIMessage(content="My favourite number is 42.")
+
+    monkeypatch.setattr(chat_node, "get_llm", lambda role: Writer())
+    conv = stream({"message": "Hello"})[0]["conversation_id"]
+    before = client.get(f"/api/conversations/{conv}").json()["messages"]
+    assert stream({"conversation_id": conv, "regenerate": True})[-1]["type"] == "error"
+    assert client.get(f"/api/conversations/{conv}").json()["messages"] == before
+    assert stream({"conversation_id": conv, "message": "Tell me more"})[-1]["type"] == "done"
+    assert calls[-1] == ["Hello", "My favourite number is 42.", "Tell me more"]
+
+
 def test_failed_regeneration_keeps_the_previous_answer(client, stream, monkeypatch):
     conv = stream({"message": "Hello"})[0]["conversation_id"]
     before = client.get(f"/api/conversations/{conv}").json()["messages"]
@@ -95,6 +123,65 @@ def test_failed_regeneration_keeps_the_previous_answer(client, stream, monkeypat
     events = stream({"conversation_id": conv, "regenerate": True})
     assert types(events)[-1] == "error"
     assert client.get(f"/api/conversations/{conv}").json()["messages"] == before
+
+
+@pytest.mark.parametrize("stop", [False, True])
+def test_interrupted_ordinary_answer_keeps_partial_text(client, monkeypatch, stop):
+    from agentic_chatbot.services import chat_service
+    from agentic_chatbot.services.store import get_store
+
+    async def interrupted(*args, **kwargs):
+        yield {"type": "token", "text": "Halfway"}
+        if stop:
+            await asyncio.Event().wait()
+        raise RuntimeError("model failed")
+
+    async def scenario():
+        pipeline = client.app.state.pipeline
+        monkeypatch.setattr(pipeline, "stream", interrupted)
+        store = get_store()
+        turn = await chat_service.prepare_turn(pipeline, store, conversation_id=None, message="Hello")
+        events = turn.events()
+        async for event in events:
+            if stop and event["type"] == "token":
+                await events.aclose()
+                await asyncio.gather(*chat_service._background)
+                break
+        last = (await store.get_messages(turn.conversation_id))[-1]
+        assert last["content"] == "Halfway"
+        assert last["metadata"]["stopped" if stop else "failed"]
+
+    asyncio.run(scenario())
+
+
+def test_stopped_regeneration_keeps_the_previous_checkpoint(client, stream, monkeypatch):
+    from agentic_chatbot.nodes import chat_node
+    from agentic_chatbot.nodes.events import emit
+    from agentic_chatbot.services.chat_service import prepare_turn
+    from agentic_chatbot.services.store import get_store
+
+    first = stream({"message": "Hello"})
+    conv = first[0]["conversation_id"]
+    original = first[-1]["message"]["content"]
+    pipeline = client.app.state.pipeline
+
+    class SlowWriter:
+        async def ainvoke(self, messages, config):
+            emit({"type": "token", "text": "Halfway"})
+            await asyncio.Event().wait()
+
+    async def scenario():
+        turn = await prepare_turn(pipeline, get_store(), conversation_id=conv, message=None, regenerate=True)
+        events = turn.events()
+        async for event in events:
+            if event["type"] == "token":
+                await events.aclose()
+                break
+        state = await pipeline.workflow.aget_state({"configurable": {"thread_id": conv}})
+        assert [m.content.strip() for m in state.values["messages"]] == ["Hello", original]
+
+    monkeypatch.setattr(chat_node, "get_llm", lambda role: SlowWriter())
+    asyncio.run(scenario())
 
 
 def test_empty_regeneration_cannot_save_a_draft(client, stream, monkeypatch):

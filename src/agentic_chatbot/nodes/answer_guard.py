@@ -18,9 +18,12 @@ import logging
 import re
 from typing import Any
 
+from langchain_core.runnables import RunnableConfig
+
+from agentic_chatbot.core.settings import get_settings
 from agentic_chatbot.nodes.events import emit
-from agentic_chatbot.services.identity_guard import current_facts, guard_answer, served_facts, served_model
-from agentic_chatbot.services.prompt_guard import REFUSAL, leaks_prompt
+from agentic_chatbot.services.identity_guard import current_facts, guard_answer, is_identity_question, served_facts, served_model
+from agentic_chatbot.services.prompt_guard import REFUSAL, asks_for_prompt, leaks_prompt
 
 logger = logging.getLogger(__name__)
 
@@ -51,12 +54,24 @@ def _fallback(response: Any) -> tuple[Any, list[str], dict[str, Any]]:
     return facts, stale, keep
 
 
+def answer_config(config: RunnableConfig, question: str) -> tuple[RunnableConfig, bool]:
+    """Keep sensitive answers private until checked, including on tool and report routes."""
+    tags = config.get("tags") or []
+    if "nostream" in tags:
+        return config, True
+    settings = get_settings()
+    hold = settings.hold_answer_drafts if settings.hold_answer_drafts is not None else settings.is_production
+    if hold or asks_for_prompt(question) or is_identity_question(question):
+        return {**config, "tags": [*tags, "nostream"]}, True
+    return config, False
+
+
 def _leaks(answer: str, question: str | None) -> bool:
     try:
         return leaks_prompt(answer, question)
-    except Exception:  # noqa: BLE001 - a guardrail bug must never cost the user their answer
-        logger.exception("Prompt guardrail failed; keeping the answer as written")
-        return False
+    except Exception:
+        logger.exception("Prompt check failed; withholding the unchecked answer")
+        return True
 
 
 def finish_answer(answer: str, response: Any, question: str | None, *, streamed: bool = True,

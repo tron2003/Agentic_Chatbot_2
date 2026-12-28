@@ -46,7 +46,7 @@ async function filesFromDrop(e: DragEvent): Promise<File[]> {
 
 export function LibraryPanel({ open, onClose }: { open: boolean; onClose: () => void }) {
   // Inside a project this is the project's files; elsewhere the general library (files outside projects).
-  const { scopedDocuments: documents, upload, removeDocument, refreshDocuments, meta, activeProject } = useChat();
+  const { scopedDocuments: documents, upload, removeDocument, refreshDocuments, meta, activeProject, loadingConversation } = useChat();
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<UploadProgress[]>([]);
   const [dragging, setDragging] = useState(false);
@@ -60,7 +60,7 @@ export function LibraryPanel({ open, onClose }: { open: boolean; onClose: () => 
   }, [open, refreshDocuments]);
 
   const add = async (files: File[]) => {
-    if (!files.length) return;
+    if (loadingConversation || !files.length) return;
     setBusy(true);
     await upload(files, setProgress);
     setBusy(false);
@@ -111,14 +111,14 @@ export function LibraryPanel({ open, onClose }: { open: boolean; onClose: () => 
             setDragging(false);
             void add(await filesFromDrop(e));
           }}
-          disabled={busy}
+          disabled={busy || loadingConversation}
           className={cn(
             'flex w-full flex-col items-center gap-2 rounded-2xl border-2 border-dashed px-4 py-7 text-center transition-colors',
             dragging ? 'border-route-docs bg-route-docs/10' : 'border-line hover:border-line-strong',
           )}
         >
           {busy ? <Loader2 className="size-6 animate-spin text-route-docs" /> : <Upload className="size-6 text-route-docs" />}
-          <span className="text-[14.5px] font-semibold text-ink">{busy ? 'Reading and indexing' : 'Add files or drop a folder'}</span>
+          <span className="text-[14.5px] font-semibold text-ink">{loadingConversation ? 'Opening conversation' : busy ? 'Reading and indexing' : 'Add files or drop a folder'}</span>
           {busy && progress.length > 0 && <BatchProgress progress={progress} />}
           <span className="text-[12.5px] text-muted">
             {UPLOAD_TYPES_LABEL}, up to {meta?.limits.max_upload_mb ?? 25} MB each

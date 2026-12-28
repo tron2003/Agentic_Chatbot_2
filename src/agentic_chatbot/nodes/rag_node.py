@@ -15,11 +15,11 @@ from agentic_chatbot.components.llm_loader import get_llm
 from agentic_chatbot.entity.chat_state import Chatbot
 from agentic_chatbot.exception.exception import VectorStoreException
 from agentic_chatbot.logging.logging_utils import ExecutionTimer
-from agentic_chatbot.nodes.answer_guard import finish_answer
+from agentic_chatbot.nodes.answer_guard import answer_config, finish_answer
 from agentic_chatbot.nodes.events import emit, step
 from agentic_chatbot.nodes.plain_call import answer_without_tools
 from agentic_chatbot.prompts.rag_prompt import build_rag_prompt, passages_block
-from agentic_chatbot.services.prompt_guard import asks_for_prompt, with_reminder
+from agentic_chatbot.services.prompt_guard import with_reminder
 from agentic_chatbot.services.retrieval import retrieve
 from agentic_chatbot.services.untrusted import report, with_data
 from agentic_chatbot.utils.message_builder import context_window, latest_user_text, message_text, strip_think
@@ -76,8 +76,7 @@ async def rag_node(state: Chatbot, config: RunnableConfig) -> dict:
         report(flagged, step_id="safety-rag")
         messages = [SystemMessage(content=with_reminder(build_rag_prompt(state.summary, state.user_memories), question)),
                     *with_data(context_window(state.messages), block)]
-        quiet = asks_for_prompt(question)
-        call_config = {**config, "tags": [*config.get("tags", []), "nostream"]} if quiet else config
+        call_config, quiet = answer_config(config, question)
         response = await answer_without_tools(get_llm("main"), messages, call_config)
         answer, meta = finish_answer(strip_think(message_text(response.content)), response, question,
                                      streamed=not quiet, route="rag")

@@ -342,3 +342,26 @@ def test_postgres_user_keys_and_account_deletion():
     assert [(k["provider"], k["ciphertext"], k["model"]) for k in keys] == [
         ("groq", "cipher-3", "openai/gpt-oss-20b"), ("gemini", "cipher-2", "gemini-2.5-flash")]
     assert removed is True and usage_rows == 1 and had_row is False and left == []
+
+
+@needs_pg
+def test_postgres_regeneration_replaces_only_the_expected_answer():
+    from agentic_chatbot.services.store import PostgresStore
+
+    async def scenario():
+        store = PostgresStore(TEST_DB_URI)
+        await store.init()
+        conv, old, new = (uuid.uuid4().hex for _ in range(3))
+        try:
+            await store.create_conversation(conv, "Test")
+            await store.add_message(conv, old, "assistant", "Previous")
+            saved = await store.replace_last_assistant(conv, old, new, "Replacement", {"route": "chat"})
+            assert saved["id"] == new and saved["content"] == "Replacement"
+            assert await store.replace_last_assistant(conv, old, uuid.uuid4().hex, "Stale", {}) is None
+            assert await store.get_messages(conv) == [saved]
+        finally:
+            await store.delete_conversation(conv)
+            await store.close()
+
+    with asyncio.Runner(loop_factory=asyncio.SelectorEventLoop) as runner:
+        runner.run(scenario())

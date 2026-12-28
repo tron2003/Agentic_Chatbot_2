@@ -145,6 +145,41 @@ def oai(tmp_path, monkeypatch):
     write_config(tmp_path, monkeypatch, {"openai_api": {"enabled": True, "model_name": "junction"}})
 
 
+@pytest.mark.parametrize("streaming", [True, False])
+@pytest.mark.parametrize("route", ["chat", "rag", "agent"])
+def test_openai_only_returns_the_final_text(oai, client, monkeypatch, streaming, route):
+    async def scripted(*args, **kwargs):
+        yield {"type": "route", "route": route}
+        yield {"type": "token", "text": "Discarded draft"}
+        yield {"type": "draft_reset"}
+        yield {"type": "ping"}
+        yield {"type": "token", "text": "Provisional text"}
+        yield {"type": "answer", "content": "Approved answer"}
+
+    monkeypatch.setattr(client.app.state.pipeline, "stream", scripted)
+    response = client.post("/v1/chat/completions", json={
+        "stream": streaming, "messages": [{"role": "user", "content": "Hello"}],
+    })
+    assert response.status_code == 200
+    assert "Discarded draft" not in response.text and "Provisional text" not in response.text
+    assert response.text.count("Approved answer") == 1
+    if streaming:
+        assert ": ping" in response.text and response.text.rstrip().endswith("data: [DONE]")
+
+
+def test_openai_unfinished_turn_has_no_text():
+    from agentic_chatbot.integrations.openai_compat import _text_events
+
+    async def incomplete():
+        yield {"type": "token", "text": "Draft"}
+
+    async def collect():
+        return [item async for item in _text_events(incomplete(), False)]
+
+    result = asyncio.run(collect())
+    assert len(result) == 1 and result[0][0] == "error" and result[0][1]["code"] == "incomplete_response"
+
+
 def test_openai_models_and_stateless_completion(oai, client):
     assert client.get("/v1/models").json()["data"][0]["id"] == "junction"
     res = client.post("/v1/chat/completions", json={

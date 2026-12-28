@@ -79,7 +79,8 @@ class ChatStore(ABC):
     @abstractmethod
     async def add_message(self, conversation_id: str, message_id: str, role: str, content: str, metadata: dict | None = None) -> dict: ...
     @abstractmethod
-    async def delete_last_assistant(self, conversation_id: str) -> None: ...
+    async def replace_last_assistant(self, conversation_id: str, expected_id: str, message_id: str,
+                                     content: str, metadata: dict) -> dict | None: ...
     @abstractmethod
     async def stats(self) -> dict: ...
 
@@ -318,12 +319,18 @@ class MemoryStore(ChatStore):
                 self._convs[conversation_id]["updated_at"] = utcnow()
             return deepcopy(msg)
 
-    async def delete_last_assistant(self, conversation_id: str) -> None:
-        if not self._conv_row(conversation_id):
-            return
-        msgs = self._msgs.get(conversation_id, [])
-        if msgs and msgs[-1]["role"] == "assistant":
-            msgs.pop()
+    async def replace_last_assistant(self, conversation_id: str, expected_id: str, message_id: str,
+                                     content: str, metadata: dict) -> dict | None:
+        async with self._lock:
+            msgs = self._msgs.get(conversation_id, [])
+            if not self._conv_row(conversation_id) or not msgs:
+                return None
+            if msgs[-1]["role"] != "assistant" or msgs[-1]["id"] != expected_id:
+                return None
+            now = utcnow()
+            msgs[-1].update(id=message_id, content=content, metadata=metadata, created_at=_iso(now))
+            self._convs[conversation_id]["updated_at"] = now
+            return deepcopy(msgs[-1])
 
     async def stats(self) -> dict:
         convs = [c["id"] for c in self._convs.values() if _mine(c)]
@@ -843,16 +850,26 @@ class PostgresStore(ChatStore):
         row = rows[0]
         return {**row, "created_at": _iso(row["created_at"])}
 
-    async def delete_last_assistant(self, conversation_id: str) -> None:
+    async def replace_last_assistant(self, conversation_id: str, expected_id: str, message_id: str,
+                                     content: str, metadata: dict) -> dict | None:
+        # Match the original answer and update the conversation in one statement.
         own, params = _own("c")
-        await self._fetch(
-            f"""DELETE FROM chatbot_messages WHERE id = (
-                   SELECT m.id FROM chatbot_messages m JOIN chatbot_conversations c ON c.id = m.conversation_id
-                   WHERE m.conversation_id = %s AND {own}
-                   ORDER BY m.created_at DESC LIMIT 1)
-               AND role = 'assistant'""",
-            (conversation_id, *params),
+        rows = await self._fetch(
+            f"""WITH replaced AS (
+                    UPDATE chatbot_messages AS m
+                    SET id = %s, content = %s, metadata = %s::jsonb, created_at = NOW()
+                    FROM chatbot_conversations AS c
+                    WHERE c.id = %s AND {own} AND m.conversation_id = c.id
+                      AND m.role = 'assistant' AND m.id = %s
+                      AND m.id = (SELECT id FROM chatbot_messages WHERE conversation_id = c.id
+                                  ORDER BY created_at DESC LIMIT 1)
+                    RETURNING m.*
+                )
+                UPDATE chatbot_conversations AS c SET updated_at = NOW()
+                FROM replaced WHERE c.id = replaced.conversation_id RETURNING replaced.*""",
+            (message_id, content, json.dumps(metadata), conversation_id, *params, expected_id),
         )
+        return {**rows[0], "created_at": _iso(rows[0]["created_at"])} if rows else None
 
     async def stats(self) -> dict:
         own, params = _own()

@@ -127,3 +127,49 @@ def test_other_errors_and_a_second_tool_call_are_raised(monkeypatch):
 
 def test_it_does_not_count_as_an_outage():
     assert classify(RuntimeError(GROQ))[0] == "bad_request"
+
+
+@pytest.mark.parametrize("mode", ["indexed", "fallback", "exact"])
+def test_routing_reuses_one_embedding_and_scopes_both_searches(monkeypatch, mode):
+    from unittest.mock import Mock
+
+    from langchain_core.documents import Document
+
+    from agentic_chatbot.services import knowledge_base as kb
+
+    doc = Document(page_content="text", metadata={"source_name": "test.md"})
+    store = Mock(collection_name="test")
+    store.embeddings.embed_query.return_value = [1.0]
+    store.similarity_search_with_score_by_vector.return_value = [(doc, 0.3)]
+    index = Mock()
+    index.nearest.return_value = [(doc, 0.2, [1.0])]
+    if mode == "fallback":
+        index.nearest.side_effect = RuntimeError("index unavailable")
+    monkeypatch.setattr(kb.vector_index, "searcher", lambda _: store if mode == "exact" else index)
+    score, name = kb._closest_passage(store, "question", frozenset({"b", "a"}))
+    assert score == pytest.approx(0.8 if mode == "indexed" else 0.7)
+    assert name == "test.md"
+    store.embeddings.embed_query.assert_called_once_with("question")
+    if mode != "exact":
+        index.nearest.assert_called_once_with([1.0], 1, ["a", "b"])
+    if mode == "indexed":
+        store.similarity_search_with_score_by_vector.assert_not_called()
+    else:
+        store.similarity_search_with_score_by_vector.assert_called_once_with(
+            [1.0], k=1, filter={"doc_id": {"$in": ["a", "b"]}}
+        )
+
+
+def test_busy_routing_skips_optional_embedding(monkeypatch):
+    import threading
+    from unittest.mock import AsyncMock, Mock
+
+    from agentic_chatbot.services import knowledge_base as kb
+
+    library = kb.KnowledgeBase()
+    store = Mock()
+    monkeypatch.setattr(library, "documents", AsyncMock(return_value=[{"id": "d"}]))
+    monkeypatch.setattr(kb, "get_vector_store", lambda: store)
+    monkeypatch.setattr(kb, "_ROUTING_SLOTS", threading.BoundedSemaphore(0))
+    assert asyncio.run(library.closest("question")) is None
+    store.embeddings.embed_query.assert_not_called()

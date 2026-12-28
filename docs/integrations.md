@@ -105,7 +105,7 @@ OPENAI_API_KEYS=<key for these clients>   # falls back to API_KEYS when empty
 
 **Sources.** Answers end with a short "Sources" list (`openai_api.append_sources`), because chat apps like WhatsApp can't show Junction's source chips.
 
-**Research answers** stream in one piece when they're ready. The agent's planning text is withdrawn mid-stream in the web UI, which an OpenAI client can't do.
+**Streaming answers** arrive in one content delta after the final answer is ready. This applies to chat, document answers and research because OpenAI clients cannot retract a draft. Heartbeats pass through while the model works. When enabled, sources follow in a separate delta.
 
 ### OpenClaw
 

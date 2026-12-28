@@ -34,12 +34,13 @@ from agentic_chatbot.core.settings import config_section
 from agentic_chatbot.entity.chat_state import Chatbot
 from agentic_chatbot.exception.exception import LLMConfigError
 from agentic_chatbot.logging.logging_utils import ExecutionTimer
-from agentic_chatbot.nodes.answer_guard import finish_answer
+from agentic_chatbot.nodes.answer_guard import answer_config, finish_answer
 from agentic_chatbot.nodes.events import emit, step
 from agentic_chatbot.prompts.research_prompt import NO_SOURCES, PLAN_PROMPT, REFLECT_PROMPT, WRITE_PROMPT, today
 from agentic_chatbot.services.claim_check import annotate, check_report
 from agentic_chatbot.services.knowledge_base import get_knowledge_base
 from agentic_chatbot.services.move_days import day_questions, is_move_question, move_days, timeline_question
+from agentic_chatbot.services.prompt_guard import PRIVATE_SECTION, with_reminder
 from agentic_chatbot.services.source_quality import rank_results, source_tier
 from agentic_chatbot.services.spreadsheets import mentions_sheets, sheets_available
 from agentic_chatbot.services.untrusted import TRUST_SECTION, fence, report, with_data
@@ -463,6 +464,7 @@ async def research_write(state: Chatbot, config: RunnableConfig) -> dict:
         if state.summary:
             user_context += f"\nEarlier in this conversation:\n{state.summary}\n"
 
+        call_config, quiet = answer_config(config, question)
         answer, response_id, sources = "", None, []
         meta: dict[str, Any] = {}
         limit, chars = max_sources, budget
@@ -479,14 +481,15 @@ async def research_write(state: Chatbot, config: RunnableConfig) -> dict:
             if sources:
                 emit({"type": "sources", "items": sources})
             system = WRITE_PROMPT.format(today=today(), user_context=user_context, question=question,
-                                         trust=TRUST_SECTION)
+                                         trust=TRUST_SECTION + PRIVATE_SECTION)
+            system = with_reminder(system, question)
             # The sources go into the user turn, fenced as data (services/untrusted.py), not into the system prompt.
             data = "Sources:\n\n" + (block or NO_SOURCES)
             messages = [SystemMessage(content=system), *with_data(context_window(state.messages, max_tokens=1200), data)]
-            response = await get_llm("main").ainvoke(messages, config=config)
+            response = await get_llm("main").ainvoke(messages, config=call_config)
             answer, response_id = strip_think(message_text(response.content)), response.id
             if answer:
-                answer, meta = finish_answer(answer, response, question, route="research")
+                answer, meta = finish_answer(answer, response, question, streamed=not quiet, route="research")
             if answer or not sources:
                 break
             logger.warning("Report writer returned nothing (attempt %d, %d sources)", attempt + 1, len(sources))

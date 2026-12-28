@@ -8,14 +8,14 @@
 | **Documents** | Questions about files in your library | MMR retrieval over pgvector; the answer cites passages like `[1]` |
 | **Deep research** | Anything current, look-ups, calculations, research reports | Quick questions go to a tool agent (web search, calculator, spreadsheets, your library, MCP tools). Research requests are planned into sub-questions, searched in parallel and written up as a cited report you can export as a PDF |
 
-Answers stream token by token. While Reittiä works, it types out what it's doing ("Searching “Python 3.15 release notes”…"), the timeline shows each step with the sites it found, and sources show under each answer.
+While Reittiä works, the timeline shows what it's doing and which sites it found. Sources appear under each answer. In production, the answer text appears after the checks finish.
 
 ![Welcome screen](docs/screenshots/welcome-dark.png)
 
 ## Features
 
 ### Answers
-- **Real streaming** over Server-Sent Events: route decision, steps, tokens and sources arrive as they happen.
+- **Live progress** over Server-Sent Events includes the route decision, steps and sources. Development mode also streams ordinary answers token by token by default.
 - **Live activity line**: instead of a loading skeleton, the current step is typed out (the query being searched, the site being read, "Crunching the numbers…", "Writing the report…"), with a stack of badges for the sites found. Finished searches list their results as linked chips in the timeline.
 - **Stop, regenerate, copy, export**: regenerate forks the LangGraph checkpoint, so the model never sees the question twice. Conversations export as Markdown.
 - **Conversation history**: search, rename, delete, auto-generated titles, grouped by date.
@@ -205,6 +205,8 @@ Interactive docs at `/docs` (development) or `/api/docs` (production).
 | GET | `/api/integrations?refresh=` | Integration status (re-checks external agents) |
 | GET / POST | `/v1/models`, `/v1/chat/completions` | OpenAI-compatible API (when `ENABLE_OPENAI_API=true`) |
 | POST | `/mcp` | MCP server, streamable HTTP (when `ENABLE_MCP_SERVER=true`) |
+
+In production, web chat holds model text until the answer checks finish. Progress events still stream. Set `HOLD_ANSWER_DRAFTS=true` to use this behavior in development. Setting it to `false` allows early text for ordinary questions, so users may see a draft that is later replaced. Recognized requests for private instructions or model identity always wait for checks. The OpenAI-compatible API always returns the final text.
 
 `POST /chat` and `/chat/stream` with `thread_id` still work for older scripts. SSE events: `route`, `step` (updated by id, with the `items` a search found), `token`, `draft_reset`, `sources`, `approval_required`, `answer` and `done`; details in [ARCHITECTURE.md](ARCHITECTURE.md#streaming-protocol).
 

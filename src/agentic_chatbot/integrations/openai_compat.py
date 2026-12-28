@@ -126,12 +126,10 @@ def _sources_footer(sources: list[dict]) -> str:
 async def _text_events(events: AsyncIterator[dict[str, Any]], append_sources: bool) -> AsyncIterator[tuple[str, Any]]:
     """Turn Junction events into ("delta", text) / ("ping", None) / ("error", {...}) / ("final", meta).
 
-    Research answers are held back until final: the agent's planning text streams
-    first and is withdrawn (draft_reset), which an OpenAI client can't undo.
+    No OpenAI client can retract a delta. Any route can replace a draft, so
+    forward heartbeats but only publish the checked answer or stored message.
     """
     route: str | None = None
-    held = ""
-    streamed = ""
     final: str | None = None
     sources: list[dict] = []
     conversation_id: str | None = None
@@ -142,14 +140,6 @@ async def _text_events(events: AsyncIterator[dict[str, Any]], append_sources: bo
                 conversation_id = ev.get("conversation_id")
             elif kind == "route":
                 route = ev.get("route")
-            elif kind == "token":
-                if route == "agent":
-                    held += ev["text"]
-                else:
-                    streamed += ev["text"]
-                    yield "delta", ev["text"]
-            elif kind == "draft_reset":
-                held = ""
             elif kind == "sources":
                 sources = list(ev.get("items") or [])
             elif kind == "answer":
@@ -166,11 +156,11 @@ async def _text_events(events: AsyncIterator[dict[str, Any]], append_sources: bo
         yield "error", public_error(exc)
         return
 
-    answer = final if final is not None else (streamed or held)
-    if answer.startswith(streamed):
-        rest = answer[len(streamed):]
-        if rest:
-            yield "delta", rest
+    if final is None:
+        yield "error", {"message": "The turn ended without a final answer.", "code": "incomplete_response"}
+        return
+    if final:
+        yield "delta", final
     if append_sources and sources:
         yield "delta", _sources_footer(sources)
     yield "final", {"route": route, "sources": sources, "conversation_id": conversation_id}

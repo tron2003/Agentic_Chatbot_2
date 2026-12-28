@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api, ApiError, setApiKey as persistApiKey, streamApproval, streamChat } from './api';
+import { ConversationLoader } from './conversation-loader';
 import type {
   ApprovalRecord, Attachment, ChatMode, Conversation, DocumentInfo, Meta, Project, Step, StoredMessage, StreamEvent,
   UIMessage, UploadResponse,
@@ -125,6 +126,9 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const [conversationsLoaded, setConversationsLoaded] = useState(false);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [messages, setMessages] = useState<UIMessage[]>([]);
+  const messagesRef = useRef(messages);
+  messagesRef.current = messages;
+  const [loader] = useState(() => new ConversationLoader());
   const [loadingConversation, setLoadingConversation] = useState(false);
   const [streaming, setStreaming] = useState(false);
   const [documents, setDocuments] = useState<DocumentInfo[]>([]);
@@ -220,31 +224,33 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const navigate = useCallback((id: string | null, project: string | null) => {
+    loader.cancel();
+    abortRef.current?.abort();
+    typerRef.current?.dispose();
+    typerRef.current = null;
+    setLoadingConversation(!!id);
+    setActiveId(id);
+    setMessages([]);
+    setActiveProjectId(project);
+    writeHash(id ?? project, id ? 'c' : 'p');
+  }, [loader]);
+
   const open = useCallback(
     async (id: string) => {
-      if (abortRef.current) abortRef.current.abort();
-      typerRef.current?.dispose();
-      setActiveId(id);
-      writeHash(id);
-      setLoadingConversation(true);
-      try {
-        const data = await api.conversation(id);
-        if (activeRef.current === id) {
-          setMessages(data.messages.map(fromStored));
-          setActiveProjectId(data.conversation.project_id ?? null);
-        }
-      } catch (err) {
+      navigate(id, null);
+      await loader.open(id, (data) => {
+        setMessages(data.messages.map(fromStored));
+        setActiveProjectId(data.conversation.project_id ?? null);
+        setLoadingConversation(false);
+      }, (err) => {
+        navigate(null, null);
         if (err instanceof ApiError && err.status === 404) {
           toast("That conversation doesn't exist anymore.", 'error');
-          setActiveId(null);
-          setMessages([]);
-          writeHash(null);
         } else handleError(err, "Couldn't open the conversation.");
-      } finally {
-        setLoadingConversation(false);
-      }
+      });
     },
-    [handleError, toast],
+    [handleError, loader, navigate, toast],
   );
 
   useEffect(() => {
@@ -258,16 +264,17 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     if (initialProject) setActiveProjectId(initialProject);
     const onHash = () => {
       const id = readHash();
-      if (id && id !== activeRef.current) open(id);
-      const pid = readProjectHash();
-      if (pid) {
-        setActiveId(null);
-        setMessages([]);
-        setActiveProjectId(pid);
+      if (id) {
+        if (id !== activeRef.current) void open(id);
+      } else if (readProjectHash() || !window.location.hash) {
+        navigate(null, readProjectHash());
       }
     };
     window.addEventListener('hashchange', onHash);
-    return () => window.removeEventListener('hashchange', onHash);
+    return () => {
+      loader.cancel();
+      window.removeEventListener('hashchange', onHash);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -305,7 +312,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const runStream = useCallback(
-    async (start: (signal: AbortSignal) => AsyncGenerator<StreamEvent>, assistantTempId: string, firstMessage?: string) => {
+    async (start: (signal: AbortSignal) => AsyncGenerator<StreamEvent>, assistantTempId: string, firstMessage?: string, previousAnswer?: UIMessage) => {
       const controller = new AbortController();
       abortRef.current = controller;
       setStreaming(true);
@@ -322,6 +329,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
 
       try {
         for await (const ev of start(controller.signal)) {
+          if (controller.signal.aborted) break;
           switch (ev.type) {
             case 'meta': {
               const prevId = assistantId;
@@ -403,7 +411,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
             const updated = {
               ...c,
               updated_at: new Date().toISOString(),
-              message_count: c.message_count + 1,
+              message_count: c.message_count + (previousAnswer ? 0 : 1),
               last_route: stored.route ?? c.last_route,
             };
             return [updated, ...cs.filter((x) => x.id !== convId)];
@@ -424,26 +432,30 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         typer.finish();
         if (err instanceof ApiError && err.status === 401) {
           setNeedsApiKey(true);
-          setMessages((ms) => ms.filter((m) => m.id !== assistantId));
+          if (!previousAnswer) setMessages((ms) => ms.filter((m) => m.id !== assistantId));
         } else {
           const message = err instanceof Error ? err.message : 'Something went wrong.';
           patch(assistantId, (m) => ({ ...m, status: 'error', error: message }));
           if (err instanceof ApiError && err.code === 'NETWORK') setServerDown(true);
         }
       } finally {
+        if (previousAnswer && !finalMessage && typerRef.current === typer) {
+          patch(assistantId, () => previousAnswer);
+          if (!controller.signal.aborted) toast("Couldn't regenerate. Your previous answer was kept.", 'error');
+        }
         typer.dispose();
         if (typerRef.current === typer) typerRef.current = null;
         if (abortRef.current === controller) abortRef.current = null;
         setStreaming(false);
       }
     },
-    [patch, refreshProjects],
+    [patch, refreshProjects, toast],
   );
 
   const send = useCallback(
     async (text: string, attachments: Attachment[] = [], mode: ChatMode = 'auto') => {
       const message = text.trim();
-      if (!message || abortRef.current) return;
+      if (!message || loader.pending || abortRef.current) return;
       const now = new Date().toISOString();
       const assistantTempId = uid('pending');
       setMessages((ms) => [
@@ -455,12 +467,14 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       const body = { message, conversation_id: activeRef.current, attachments, mode, project_id: projectRef.current };
       await runStream((signal) => streamChat(body, signal), assistantTempId, message);
     },
-    [runStream],
+    [loader, runStream],
   );
 
   const regenerate = useCallback(async () => {
     const id = activeRef.current;
-    if (!id || abortRef.current) return;
+    if (!id || loader.pending || abortRef.current) return;
+    const last = messagesRef.current.at(-1);
+    const previous = last?.role === 'assistant' ? last : undefined;
     const assistantTempId = uid('pending');
     setMessages((ms) => {
       const trimmed = ms[ms.length - 1]?.role === 'assistant' ? ms.slice(0, -1) : ms;
@@ -469,13 +483,13 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         { id: assistantTempId, role: 'assistant', content: '', createdAt: new Date().toISOString(), steps: [], sources: [], status: 'streaming' },
       ];
     });
-    await runStream((signal) => streamChat({ conversation_id: id, regenerate: true }, signal), assistantTempId);
-  }, [runStream]);
+    await runStream((signal) => streamChat({ conversation_id: id, regenerate: true }, signal), assistantTempId, undefined, previous);
+  }, [loader, runStream]);
 
   const approve = useCallback(
     async (messageId: string, decisions: Record<string, Decision>, alwaysAllow: string[] = []) => {
       const conversationId = activeRef.current;
-      if (!conversationId || abortRef.current) return;
+      if (!conversationId || loader.pending || abortRef.current) return;
       patch(messageId, (m) => ({
         ...m,
         status: 'streaming',
@@ -490,7 +504,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       const body = { conversation_id: conversationId, message_id: messageId, decisions, always_allow: alwaysAllow };
       await runStream((signal) => streamApproval(body, signal), messageId);
     },
-    [patch, runStream],
+    [loader, patch, runStream],
   );
 
   const stop = useCallback(() => {
@@ -498,24 +512,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     typerRef.current?.finish();
   }, []);
 
-  const newChat = useCallback(() => {
-    abortRef.current?.abort();
-    typerRef.current?.dispose();
-    setActiveId(null);
-    setMessages([]);
-    setActiveProjectId(null);
-    writeHash(null);
-  }, []);
-
-  // ── projects ──────────────────────────────────────────────────────────────
-  const openProject = useCallback((id: string) => {
-    abortRef.current?.abort();
-    typerRef.current?.dispose();
-    setActiveId(null);
-    setMessages([]);
-    setActiveProjectId(id);
-    writeHash(id, 'p');
-  }, []);
+  const newChat = useCallback(() => navigate(null, null), [navigate]);
+  const openProject = useCallback((id: string) => navigate(null, id), [navigate]);
 
   const createProject = useCallback(
     async (name: string, instructions = '') => {
@@ -630,7 +628,11 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   // ── documents ─────────────────────────────────────────────────────────────
   const upload = useCallback(
     async (files: File[], onProgress?: (progress: UploadProgress[]) => void) => {
-      const projectId = projectRef.current;
+      if (loader.pending || activeProjectId !== projectRef.current) {
+        toast('Wait for the conversation to open, then select the files again.', 'error');
+        return null;
+      }
+      const projectId = activeProjectId;
       try {
         // Files are indexed in the background; poll their jobs so the chips can show progress.
         const res = await uploadWithProgress(
@@ -658,7 +660,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         return null;
       }
     },
-    [handleError, refreshDocuments, refreshMeta, refreshProjects, toast],
+    [activeProjectId, handleError, loader, refreshDocuments, refreshMeta, refreshProjects, toast],
   );
 
   const removeDocument = useCallback(
@@ -698,8 +700,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
 
   const hasMessages = messages.length > 0;
   const scopedDocuments = useMemo(
-    () => documents.filter((d) => (d.project_id ?? null) === activeProjectId),
-    [documents, activeProjectId],
+    () => loadingConversation ? [] : documents.filter((d) => (d.project_id ?? null) === activeProjectId),
+    [documents, activeProjectId, loadingConversation],
   );
   const activeProject = useMemo(() => projects.find((p) => p.id === activeProjectId) ?? null, [projects, activeProjectId]);
   const awaitingApproval = messages.some((m) => !!m.pendingApproval?.length);

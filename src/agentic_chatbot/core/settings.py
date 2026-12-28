@@ -207,6 +207,8 @@ class Settings(BaseSettings):
     llm_daily_limits: str = "openrouter=1000,groq=1000,gemini=200"
     # streaming: hand over from a provider that shows the user nothing (answer text or a tool call) this long
     llm_first_token_timeout_seconds: float = 15.0
+    # Hold model text for answer checks. Defaults on in production, off in development.
+    hold_answer_drafts: bool | None = None
     llm_fallback_rounds: int = 2                    # passes over the chain, with backoff, before "busy"
 
     # Users' own API keys (services/user_keys.py), encrypted at rest with this secret. Any long random

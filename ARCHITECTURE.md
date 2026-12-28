@@ -18,7 +18,7 @@ flowchart LR
 - **router** asks the router model (structured output, `Router` schema) for `chat | rag | agent`. The prompt is built per request with today's date, the names of documents in the library and the available tools. `rag` is never chosen when the library is empty. If the model can't produce a structured decision, a keyword heuristic decides.
 - **chat** answers with the recent conversation and running summary.
 - **rag** runs MMR search (optionally cross-encoder rerank), numbers the passages and asks for inline citations. It emits a retrieval step and a `sources` event.
-- **agent** is a ReAct loop. Each model turn streams; if the turn ends in tool calls, the node emits `draft_reset` (that text was planning, not the answer), records a *thinking* step, runs the tools in parallel with a timeout, and emits a step per call (`running`, then `done` or `error`). Web and library tools return structured artifacts, which become sources. After `max_iterations`, it is told to answer with what it has.
+- **agent** is a ReAct loop. If a turn ends in tool calls, the node emits `draft_reset` and runs the tools in parallel with a timeout. It reports each call as `running`, then `done` or `error`. Planning text appears only when early streaming is enabled for that turn. Web and library tools return structured artifacts, which become sources. After `max_iterations`, the agent answers with what it has.
 - **summarize** folds the messages it removes into the running summary, and keeps a window that starts on a user message.
 
 Every node calls the model with a single system message, and the conversation window always starts with a user turn. Anthropic rejects conversations that open with an assistant turn, which plain `messages[-n:]` slicing produced on every other request.
@@ -29,19 +29,21 @@ Every node calls the model with a single system message, and the conversation wi
 2. `ChatTurn.events()` runs `ChatbotPipeline.stream()` in a task and forwards events through a queue, sending a heartbeat comment every 15 s so proxies don't drop the connection.
 3. For a new conversation, a title is generated in parallel from the first message.
 4. When the graph finishes, the assistant message is stored with metadata (route, steps, sources, elapsed time, model, the model a router picked as `served_model`, request ID) and a `done` event is sent.
-5. If the client disconnects (Stop button), the graph task is cancelled and whatever was written so far is saved with `stopped: true`, in a detached task outside the request's cancel scope.
+5. If the client disconnects, the service cancels the graph task. It saves partial text with `stopped: true` unless the turn was replacing a saved answer.
 
 ## Streaming protocol
 
-`text/event-stream`, one JSON object per `data:` line:
+The web API sends one JSON object per `data:` line over `text/event-stream`.
+
+Chat, document Q&A, agent and research nodes use `answer_config()` to decide when to show model text. By default, production holds drafts until `finish_answer()` checks them. Development streams ordinary drafts immediately. `HOLD_ANSWER_DRAFTS` overrides the environment default. Recognized requests for private instructions or model identity always wait for checks. Progress events continue while text is held.
 
 | `type` | Payload | Meaning |
 |---|---|---|
 | `meta` | `conversation_id, message_id, user_message_id, is_new` | First event |
 | `route` | `route, label, reason` | Router decision |
 | `step` | `step: {id, kind, title, detail, status, tool?, result?}` | Timeline stop. Upsert by `id` (tools go `running` to `done`) |
-| `token` | `text` | Answer text as it's generated |
-| `draft_reset` | | Discard streamed text; it was agent planning, or the identity guardrail corrected it (the corrected text follows as `token`) |
+| `token` | `text` | A text fragment or the entire checked answer |
+| `draft_reset` | | Clear provisional text before a tool call or correction |
 | `sources` | `items: [{kind: web\|doc, title, url?, page?, snippet}]` | Sources so far (replace) |
 | `title` | `conversation_id, title` | Generated title for a new conversation |
 | `done` | `message` | The stored assistant message (authoritative final text) |
@@ -61,7 +63,9 @@ Table names are prefixed `chatbot_`, so they can't collide with the `chat_histor
 
 ### Regenerate
 
-`regenerate_checkpoint()` walks the thread's state history to the checkpoint where the latest user message entered (`metadata.source == "input"`). Streaming from that checkpoint with no new input re-runs the graph on a new branch. The thread's head moves to the new branch, so the question isn't duplicated in memory and the old answer drops out. The chat store deletes the previous assistant message.
+`regenerate_checkpoint()` finds the checkpoint where the latest user message entered (`metadata.source == "input"`). Streaming from there with no new input runs the graph on a new branch without duplicating the question.
+
+The chat store keeps the previous assistant message until a replacement answer or approval request is ready. It replaces the message atomically only if its ID still matches the last message. A failed, interrupted or empty generation leaves the saved answer intact. If another message arrived in the meantime, the service returns `STALE_TURN`.
 
 ## Security
 
@@ -100,7 +104,7 @@ flowchart LR
 ```
 
 - `agent_bridge.py` turns each enabled agent into a LangChain tool. The tool reads the current `thread_id` from the injected `RunnableConfig` and sends it as the OpenAI `user`, so the external agent keeps a session per conversation.
-- `openai_compat.py` maps Junction events to OpenAI chunks. Research answers are held until final because `draft_reset` can't be expressed in the OpenAI stream format.
+- `openai_compat.py` forwards heartbeats and waits for the final answer on every route. OpenAI clients cannot retract a content delta, so the adapter sends the checked answer once and appends sources separately when enabled.
 - `mcp_server.py` builds a stateless FastMCP server. Its route is added to FastAPI behind a bearer-key wrapper, and its session manager runs inside the app lifespan.
 - `webhooks.py` delivers events from background tasks, drained on shutdown.
 - `prepare_turn()` and `ChatTurn` are shared by the web UI, the OpenAI-compatible API and MCP, so every entry point gets the same persistence, titles, events and errors.

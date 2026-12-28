@@ -114,8 +114,8 @@ export const api = {
   meta: () => request<Meta>('/api/meta'),
   conversations: (q?: string) =>
     request<Conversation[]>(`/api/conversations${q ? `?q=${encodeURIComponent(q)}` : ''}`),
-  conversation: (id: string) =>
-    request<{ conversation: Conversation; messages: StoredMessage[] }>(`/api/conversations/${encodeURIComponent(id)}`),
+  conversation: (id: string, signal?: AbortSignal) =>
+    request<{ conversation: Conversation; messages: StoredMessage[] }>(`/api/conversations/${encodeURIComponent(id)}`, { signal }),
   rename: (id: string, title: string) =>
     request<Conversation>(`/api/conversations/${encodeURIComponent(id)}`, {
       method: 'PATCH',

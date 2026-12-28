@@ -71,7 +71,7 @@ export function ChatView() {
           </button>
         )}
         <div>
-          <Composer placeholder="Ask a follow-up" />
+          {!loadingConversation && <Composer key={activeId} placeholder="Ask a follow-up" />}
           <p className="mt-2.5 text-center text-[12px] text-faint">Answers can be wrong. Check the sources for anything important.</p>
         </div>
       </div>

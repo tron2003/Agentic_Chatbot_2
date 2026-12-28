@@ -159,6 +159,7 @@ class ChatTurn:
     def __init__(self, pipeline: ChatbotPipeline, store: ChatStore, *, conversation_id: str, is_new: bool,
                  message: str | None, model_message: str | None, user_message_id: str | None,
                  checkpoint_id: str | None = None, source: str = "web", mode: str = "auto",
+                 replacing_id: str | None = None,
                  user_id: str | None = None, resume: dict[str, str] | None = None, prior: dict | None = None,
                  project_id: str | None = None, own_keys: tuple[user_keys.UserKey, ...] = ()):
         self.pipeline = pipeline
@@ -169,6 +170,7 @@ class ChatTurn:
         self.model_message = model_message
         self.user_message_id = user_message_id
         self.checkpoint_id = checkpoint_id
+        self.replacing_id = replacing_id
         self.source = source
         self.mode = mode
         self.user_id = user_id
@@ -277,7 +279,7 @@ class ChatTurn:
                     logger.error("Chat turn failed", exc_info=item)
                     err = public_error(item)
                     yield {"type": "error", **err, "request_id": get_request_id()}
-                    if acc.content.strip():
+                    if not self.replacing_id and acc.content.strip():
                         await self._persist(acc, started, failed=True)
                     persisted = True
                     return
@@ -296,7 +298,18 @@ class ChatTurn:
                 emit_event("conversation.created", {"conversation_id": self.conversation_id, "title": title,
                                                     "source": self.source})
 
-            stored = await self._persist(acc, started)
+            if self.replacing_id:
+                if not (acc.answer or "").strip() and not acc.pending:
+                    yield {"type": "error", "code": "EMPTY_ANSWER", "message": "No new answer was produced."}
+                    return
+                stored = await self.store.replace_last_assistant(
+                    self.conversation_id, self.replacing_id, self.assistant_id, acc.content.strip(), self._metadata(acc, started)
+                )
+                if stored is None:
+                    yield {"type": "error", "code": "STALE_TURN", "message": "The conversation changed. Please reopen it."}
+                    return
+            else:
+                stored = await self._persist(acc, started)
             persisted = True
             await self._record_usage()
             yield {"type": "done", "message": stored}
@@ -321,7 +334,7 @@ class ChatTurn:
                 producer.cancel()
             if title_task and not title_task.done():
                 title_task.cancel()
-            if not persisted and acc.content.strip():
+            if not self.replacing_id and not persisted and acc.content.strip():
                 # Client stopped the generation: keep what was produced so far.
                 _spawn(self._persist(acc, started, stopped=True))
             if self.usage.tokens and not self._usage_recorded:
@@ -377,14 +390,16 @@ async def prepare_turn(pipeline: ChatbotPipeline, store: ChatStore, *, conversat
     if regenerate:
         if not existing:
             raise TurnError(404, "Conversation not found.")
+        history = await store.get_messages(conversation_id)
         checkpoint_id = await pipeline.regenerate_checkpoint(conversation_id)
         if not checkpoint_id:
             raise TurnError(409, "There is no answer to regenerate in this conversation.")
         await _check_quota(own_key=bool(keys))
-        await store.delete_last_assistant(conversation_id)
+        replacing_id = history[-1]["id"] if history and history[-1]["role"] == "assistant" else None
         await quotas.record_message(current_user_id())
         return ChatTurn(pipeline, store, conversation_id=conversation_id, is_new=False, message=None,
                         model_message=None, user_message_id=None, checkpoint_id=checkpoint_id, source=source,
+                        replacing_id=replacing_id,
                         user_id=user_id, project_id=existing.get("project_id"), own_keys=keys)
 
     if not message:

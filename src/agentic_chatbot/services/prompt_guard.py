@@ -6,7 +6,7 @@ printed them on 25 Dec, in some runs and not in others. So there are three layer
 
 1. ``PRIVATE_SECTION`` in every route's system prompt says the instructions are private.
 2. ``asks_for_prompt()`` spots a message that asks for them. The system prompt then ends with ``REMINDER``, right
-   before the conversation, and the documents and chat routes don't stream, so nothing shows before it's checked.
+   before the conversation. Every answer route holds the text until the checks finish.
 3. ``leaks_prompt()`` compares every final answer with the instructions themselves, whatever was asked. An answer
    that repeats them is replaced (nodes/answer_guard.py).
 

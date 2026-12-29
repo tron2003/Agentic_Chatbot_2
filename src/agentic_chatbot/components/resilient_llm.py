@@ -53,6 +53,7 @@ from langchain_core.callbacks import AsyncCallbackManagerForLLMRun, CallbackMana
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage
 from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResult
+from langchain_core.runnables import RunnableBinding
 from pydantic import ConfigDict
 
 from agentic_chatbot.core.settings import get_settings
@@ -65,6 +66,19 @@ logger = logging.getLogger(__name__)
 # the UI twice (once from the client, once from this model) and every call was counted twice for quotas.
 # This model reports the call once, as one model run.
 _QUIET: dict[str, Any] = {"callbacks": []}
+
+
+def _unbound(runnable: Any, kwargs: dict[str, Any]) -> tuple[Any, dict[str, Any]]:
+    """The model inside ``bind_tools()``, and the arguments of the call with the bound ones (the tools) added.
+
+    ``_QUIET`` doesn't work on a bound model: RunnableBinding merges its own config with the one passed in, and
+    fills its own from the turn's context variable, callbacks included. Every answer with tools (Deep research)
+    then showed each word twice, and its tokens counted twice."""
+    while isinstance(runnable, RunnableBinding):
+        kwargs = {**runnable.kwargs, **kwargs}
+        runnable = runnable.bound
+    return runnable, kwargs
+
 
 TRANSIENT = {"rate_limit", "timeout", "unavailable"}         # worth another round after a pause
 PROVIDER_PROBLEMS = TRANSIENT | {"auth", "missing_model"}    # the provider, not the request: say "busy"
@@ -436,9 +450,10 @@ class FallbackChatModel(BaseChatModel):
                 out.tried.append(c.provider)
                 if c.shared:
                     await budget.record(c.provider)
+                model, model_kwargs = _unbound(c.runnable, call_kwargs)
                 try:
                     message = await asyncio.wait_for(
-                        c.runnable.ainvoke(prompts.for_candidate(c), _QUIET, **call_kwargs), timeout)
+                        model.ainvoke(prompts.for_candidate(c), _QUIET, **model_kwargs), timeout)
                 except asyncio.CancelledError:
                     raise
                 except LLMConfigError:
@@ -465,7 +480,8 @@ class FallbackChatModel(BaseChatModel):
                 out.tried.append(c.provider)
                 if c.shared:
                     await budget.record(c.provider)
-                stream = c.runnable.astream(prompts.for_candidate(c), _QUIET, **call_kwargs)
+                model, model_kwargs = _unbound(c.runnable, call_kwargs)
+                stream = model.astream(prompts.for_candidate(c), _QUIET, **model_kwargs)
                 sent = False
                 try:
                     # Wait for something the user will SEE: an empty opening chunk or hidden reasoning
@@ -505,8 +521,9 @@ class FallbackChatModel(BaseChatModel):
                 out.skipped.append(c.provider)
                 continue
             out.tried.append(c.provider)
+            model, model_kwargs = _unbound(c.runnable, call_kwargs)
             try:
-                message = c.runnable.invoke(prompts.for_candidate(c), _QUIET, **call_kwargs)
+                message = model.invoke(prompts.for_candidate(c), _QUIET, **model_kwargs)
             except LLMConfigError:
                 raise
             except Exception as exc:  # noqa: BLE001
